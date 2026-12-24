@@ -1,84 +1,66 @@
-# Pi Craft
+# Pi Craft (v2.0)
 
-Pi Craft is a crisp, fast 3D block sandbox game. You can walk around rolling hills, sandy beaches, lakes, and oak trees, then break blocks and build anything you like.
+Pi Craft is a crisp, fast 3D block sandbox game built with plain WebGL1 and zero external downloads, tuned to run smoothly in Chromium on a **Raspberry Pi** as well as desktop and mobile browsers.
 
-It is a custom lightweight game made for fun. It is **not** official Minecraft (Java) and it is **not** Luanti. It runs in a web browser with plain WebGL, so it stays small and quick, including on a Raspberry Pi.
+It is a custom lightweight game made for fun. It is **not** official Minecraft (Java) and it is **not** Luanti.
 
-Play it here: https://ruralraven.github.io/pi-craft/
+Play it live here: https://ruralraven.github.io/pi-craft/
+
+## What's New in v2.0
+
+- **Survival Mode (default):** Start empty-handed and gather everything yourself! Punch trees to collect logs, craft Planks, Sticks, and a Crafting Table, make Wooden → Stone → Iron → Diamond tools, mine ores, smelt Iron & Gold in a Furnace, and keep your **10 Hearts** and **10 Hunger** drumsticks full by eating Apples from tree leaves.
+- **Creative Mode:** Switch to Creative on the Title or Pause menu for unlimited blocks, instant break, and flying.
+- **3D First-Person Hand & Held Items:** Walk bobbing, sprint FOV boost, swing animations, and 3D held blocks/tools.
+- **Mining Cracks & Spinning Item Drops:** Blocks crack as you mine them and pop into spinning 3D cubes that magnetize into your inventory when you walk near.
+- **2×2 & 3×3 Crafting + Furnace Smelting:** Both interactive crafting grids and one-click Quick-Craft recipe cards.
+- **Richer World & Atmosphere:** Drifting blocky clouds, orbiting square Sun & Moon, twinkling stars, warm Torch & Glowstone block lighting, animated water shimmer, Oak / Birch / Spruce trees, Tall Grass, Red Poppies, Dandelions, and Sugar Cane.
+- **Friendly Blocky Animals:** Sheep, Cows, Pigs, and Chickens wander around, hop ledges, and bounce happily with hearts when booped.
+- **Audio + Peaceful Piano:** Material sound effects plus an optional Peaceful Piano toggle (`🎵`).
 
 ## Play on a Raspberry Pi
 
 1. Open **Chromium** on your Raspberry Pi.
 2. Go to https://ruralraven.github.io/pi-craft/
-3. Click **PLAY**.
-4. Press **F11** to make the game fullscreen.
-5. If the game feels slow, click **Quality** in the top-right and choose **Pi Lite**.
+3. Pick **Survival** (default) or **Creative**, then click **PLAY**.
+4. Press **F11** for fullscreen.
+5. If frames dip on a Pi 3 or older Pi, switch **Quality** in the top-right to **Pi Lite** (render radius 3, DPR 1.0, fewer mobs & clouds).
 
-### Quality choices
+### Quality Presets
 
-| Choice | Best for | How far you can see |
+| Choice | Best for | Render radius |
 | --- | --- | --- |
-| **Pi Lite** | Raspberry Pi 3 or an older Pi | 3 chunks around you |
-| **Balanced** | Raspberry Pi 4 / 5 and most computers (default) | 4 chunks around you |
-| **High** | Faster computers | 5 chunks around you |
-
-The little box in the top-left shows your position and FPS (frames per second). Higher FPS means smoother play. Press **F3** or the **FPS** button to hide or show it.
+| **Pi Lite** | Raspberry Pi 3 / older Pi | 3 chunks (7×7) |
+| **Balanced** | Raspberry Pi 4 / 5 & laptops (default) | 4 chunks (9×9) |
+| **High** | Desktop GPUs | 5 chunks (11×11) |
 
 ## Controls
 
-| Action | Keyboard / mouse | Touch |
+| Action | Keyboard / Mouse | Touch |
 | --- | --- | --- |
-| Move | **W A S D** | Arrow pad on the left |
-| Look | Click the game to lock the mouse. You can also **drag** to look, or use the **arrow keys**. | Drag on the right side |
+| Move | **W A S D** | Left arrow pad |
+| Look | Click to lock mouse, **drag**, or **Arrow keys** | Drag right side |
 | Jump | **Space** | **Jump** |
 | Sprint | **Shift** | — |
-| Fly | **F**, or double-tap **Space**. **Space** goes up. **C** or **Q** goes down. | **Fly** and **Down** |
-| Break a block | **Left click**, or **X** / **Z** | **Break**, or tap the world |
-| Place a block | **Right click**, or **E** / **R** | **Place** |
-| Pick a hotbar slot | **1–9** or the scroll wheel | Tap a hotbar slot |
-| All blocks | **B** or **I** | **Blocks** button |
-| Menu | **Esc** or **P** | **☰** button |
+| Mine / Boop animal | Hold **Left click**, or **X** / **Z** | **Mine** / tap |
+| Place / Use Table or Furnace / Eat Apple | **Right click**, or **E** / **R** | **Use** |
+| Inventory & Crafting | **I**, **B**, or **Tab** | **Craft** button |
+| Hotbar slot | **1–9** or scroll wheel | Tap hotbar |
+| Creative Fly | **F** or double-tap **Space** (**Space** up, **C** / **Q** down) | **Fly** / **Down** |
+| Pause Menu / FPS | **Esc** or **P** / **F3** | **☰** / **FPS** |
 
-The black outline shows the block you are pointing at.
+## Play Offline on a Raspberry Pi
 
-## What is in the world
-
-- Rolling grass hills, sandy beaches, blue lakes, oak trees, and snowy mountain peaks far away
-- Underground stone, dirt, caves, and coal, gold, and diamond ore
-- Bedrock at the very bottom
-- 18 block types, including glass, bricks, glowstone, and torch blocks
-- Day, Sunset, Night, and a slow Day/Night cycle. Glowstone and torch blocks stay bright at night.
-- Your broken and placed blocks save automatically in the browser
-- **New World (Reset)** in the menu makes a brand-new world with a new seed
-
-## Play offline on a Raspberry Pi
-
-If you already opened the game once, your browser may keep it. To keep a copy yourself:
-
-1. Download this project as a ZIP from GitHub and unzip it.
-2. Open a terminal in the unzipped folder.
-3. Run:
+1. Download this repository as a ZIP from GitHub and unzip it.
+2. Open a terminal inside the unzipped folder and run:
 
 ```bash
 python3 -m http.server 8000
 ```
 
-4. In Chromium, open the address shown by that command on the same Pi.
-5. Press **F11** for fullscreen.
+3. Open the address printed by that command in Chromium on the same Pi and press **F11** for fullscreen.
 
-The game has no downloads from other websites, so it can run offline after the files are on the Pi.
-
-## For tinkerers
-
-- Pure WebGL1 and plain JavaScript modules. No libraries.
-- The world is split into chunks that are 16 × 64 × 16 blocks.
-- Only visible block faces are drawn.
-- Lighting on corners (ambient occlusion) and face shading are baked into the mesh, so drawing stays cheap.
-- Textures are a 16×16 pixel-art atlas drawn by the game when it starts.
-
-Run the logic tests with:
+## Run Logic Tests
 
 ```bash
 node tools/voxel_test.mjs
 ```
-

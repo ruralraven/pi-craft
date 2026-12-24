@@ -1,16 +1,13 @@
-// Face-culled chunk mesher with baked ambient occlusion and directional face shading.
+// Face-culled chunk mesher with baked AO, BFS warm block-light, crossed plants, and 3D torches.
 import { AIR, WATER, BLOCKS, CHUNK_X, CHUNK_Z, WORLD_H, faceVisible, isOpaque } from './blocks.js';
 
-export const ATLAS_TILES = 8; // tiles per row/column
+export const ATLAS_TILES = 8;
 export const TILE_PX = 16;
 export const ATLAS_PX = ATLAS_TILES * TILE_PX;
-// Half-texel inset keeps NEAREST sampling (and future mipmaps) from bleeding neighbour tiles.
 const INSET = 0.5 / ATLAS_PX;
 
-export const FLOATS_PER_VERTEX = 9; // pos3, uv2, shade, ao, sky, glow
+export const FLOATS_PER_VERTEX = 9; // pos3, uv2, shade, ao, sky, blockLight
 
-// Face definitions. Corners are ordered counter-clockwise when viewed from outside.
-// Each corner: [x, y, z] offsets and [u, v] in tile space (v = 0 at top of tile).
 export const FACES = [
   { n: [1, 0, 0], shade: 0.66, corners: [
     { p: [1, 0, 1], uv: [0, 1] }, { p: [1, 0, 0], uv: [1, 1] }, { p: [1, 1, 0], uv: [1, 0] }, { p: [1, 1, 1], uv: [0, 0] }] },
@@ -39,8 +36,8 @@ class MeshBuffer {
     this.indices = [];
     this.vertices = 0;
   }
-  vertex(x, y, z, u, v, shade, ao, sky, glow) {
-    this.data.push(x, y, z, u, v, shade, ao, sky, glow);
+  vertex(x, y, z, u, v, shade, ao, sky, blockLight) {
+    this.data.push(x, y, z, u, v, shade, ao, sky, blockLight);
     this.vertices++;
   }
   quad(flip) {
@@ -60,18 +57,59 @@ class MeshBuffer {
   }
 }
 
+function tileUV(tile) {
+  const tileSize = 1 / ATLAS_TILES;
+  const u0 = (tile % ATLAS_TILES) / ATLAS_TILES + INSET;
+  const v0 = Math.floor(tile / ATLAS_TILES) / ATLAS_TILES + INSET;
+  return [u0, v0, u0 + tileSize - 2 * INSET, v0 + tileSize - 2 * INSET];
+}
+
+function emitCross(buf, wx, y, wz, tile, sky, bl) {
+  const [u0, v0, u1, v1] = tileUV(tile);
+  const pad = 0.14;
+  // Diagonal 1
+  buf.vertex(wx + pad, y, wz + pad, u0, v1, 0.92, 1, sky, bl);
+  buf.vertex(wx + 1 - pad, y, wz + 1 - pad, u1, v1, 0.92, 1, sky, bl);
+  buf.vertex(wx + 1 - pad, y + 1, wz + 1 - pad, u1, v0, 0.92, 1, sky, bl);
+  buf.vertex(wx + pad, y + 1, wz + pad, u0, v0, 0.92, 1, sky, bl);
+  buf.quad(false);
+  // Diagonal 2
+  buf.vertex(wx + 1 - pad, y, wz + pad, u0, v1, 0.85, 1, sky, bl);
+  buf.vertex(wx + pad, y, wz + 1 - pad, u1, v1, 0.85, 1, sky, bl);
+  buf.vertex(wx + pad, y + 1, wz + 1 - pad, u1, v0, 0.85, 1, sky, bl);
+  buf.vertex(wx + 1 - pad, y + 1, wz + pad, u0, v0, 0.85, 1, sky, bl);
+  buf.quad(false);
+}
+
+function emitTorch(buf, wx, y, wz, block) {
+  const x0 = wx + 0.43, x1 = wx + 0.57, z0 = wz + 0.43, z1 = wz + 0.57, y0 = y, y1 = y + 0.68;
+  const [su0, sv0, su1, sv1] = tileUV(block.side);
+  const [tu0, tv0, tu1, tv1] = tileUV(block.top);
+  const bl = 1.0, sky = 1.0;
+  const quad = (p0, p1, p2, p3, u0, v0, u1, v1, shade) => {
+    buf.vertex(p0[0], p0[1], p0[2], u0, v1, shade, 1, sky, bl);
+    buf.vertex(p1[0], p1[1], p1[2], u1, v1, shade, 1, sky, bl);
+    buf.vertex(p2[0], p2[1], p2[2], u1, v0, shade, 1, sky, bl);
+    buf.vertex(p3[0], p3[1], p3[2], u0, v0, shade, 1, sky, bl);
+    buf.quad(false);
+  };
+  quad([x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1], su0, sv0, su1, sv1, 0.95);
+  quad([x1,y0,z0],[x0,y0,z0],[x0,y1,z0],[x1,y1,z0], su0, sv0, su1, sv1, 0.95);
+  quad([x1,y0,z1],[x1,y0,z0],[x1,y1,z0],[x1,y1,z1], su0, sv0, su1, sv1, 0.88);
+  quad([x0,y0,z0],[x0,y0,z1],[x0,y1,z1],[x0,y1,z0], su0, sv0, su1, sv1, 0.88);
+  quad([x0,y1,z1],[x1,y1,z1],[x1,y1,z0],[x0,y1,z0], tu0, tv0, tu1, tv1, 1.0);
+}
+
 /**
  * Build meshes for chunk (cx, cz).
- * getBlock(x, y, z) must return block ids for neighbour chunks too.
- * Returns { opaque, cutout, water } mesh objects.
+ * lightGrid: optional Uint8Array(18 * WORLD_H * 18) from world.computeChunkLight(cx, cz).
  */
-export function buildChunkMesh(getBlock, cx, cz) {
+export function buildChunkMesh(getBlock, cx, cz, lightGrid = null) {
   const opaque = new MeshBuffer();
   const cutout = new MeshBuffer();
   const water = new MeshBuffer();
   const x0 = cx * CHUNK_X, z0 = cz * CHUNK_Z;
 
-  // Cache a padded volume (chunk + 1 block border on x/z, full height) for fast neighbour lookups.
   const PW = CHUNK_X + 2, PD = CHUNK_Z + 2;
   const pad = new Uint8Array(PW * (WORLD_H + 2) * PD);
   const pidx = (lx, y, lz) => ((y + 1) * PD + (lz + 1)) * PW + (lx + 1);
@@ -79,7 +117,7 @@ export function buildChunkMesh(getBlock, cx, cz) {
     for (let lz = -1; lz <= CHUNK_Z; lz++) {
       for (let lx = -1; lx <= CHUNK_X; lx++) {
         let id;
-        if (y < 0) id = 18; // bedrock below world
+        if (y < 0) id = 18;
         else if (y >= WORLD_H) id = AIR;
         else id = getBlock(x0 + lx, y, z0 + lz);
         pad[pidx(lx, y, lz)] = id;
@@ -88,20 +126,23 @@ export function buildChunkMesh(getBlock, cx, cz) {
   }
   const at = (lx, y, lz) => pad[pidx(lx, y, lz)];
 
-  const skyCache = new Int8Array(PW * PD * (WORLD_H + 2)).fill(-1);
-  // Sky light: 1 if nothing opaque above this cell (within the padded column), else 0.35.
-  const skyAt = (lx, y, lz) => {
-    if (y >= WORLD_H) return 1;
-    const ci = ((y + 1) * PD + (lz + 1)) * PW + (lx + 1);
-    if (skyCache[ci] >= 0) return skyCache[ci];
-    let sky = 1;
-    for (let yy = y + 1; yy < WORLD_H; yy++) {
-      if (isOpaque(at(lx, yy, lz))) { sky = 0; break; }
-    }
-    const val = sky ? 1 : 0.38;
-    skyCache[ci] = val;
-    return val;
+  const blAt = (lx, y, lz) => {
+    if (!lightGrid || y < 0 || y >= WORLD_H) return 0;
+    return lightGrid[(y * PD + (lz + 1)) * PW + (lx + 1)] / 15;
   };
+
+  // Precompute top-opaque Y per padded column for super-fast O(1) sky light lookup!
+  const topOpaque = new Int16Array(PW * PD);
+  for (let lz = -1; lz <= CHUNK_Z; lz++) {
+    for (let lx = -1; lx <= CHUNK_X; lx++) {
+      let top = -1;
+      for (let y = WORLD_H - 1; y >= 0; y--) {
+        if (isOpaque(at(lx, y, lz))) { top = y; break; }
+      }
+      topOpaque[(lz + 1) * PW + (lx + 1)] = top;
+    }
+  }
+  const skyAt = (lx, y, lz) => (y > topOpaque[(lz + 1) * PW + (lx + 1)] ? 1 : 0.36);
 
   for (let y = 0; y < WORLD_H; y++) {
     for (let lz = 0; lz < CHUNK_Z; lz++) {
@@ -110,8 +151,18 @@ export function buildChunkMesh(getBlock, cx, cz) {
         if (id === AIR) continue;
         const block = BLOCKS[id];
         if (!block) continue;
+
+        if (block.shape === 'cross') {
+          emitCross(cutout, x0 + lx, y, z0 + lz, block.side, skyAt(lx, y, lz), blAt(lx, y, lz));
+          continue;
+        }
+        if (block.shape === 'torch') {
+          emitTorch(cutout, x0 + lx, y, z0 + lz, block);
+          continue;
+        }
+
         const target = block.render === 0 ? opaque : block.render === 1 ? cutout : water;
-        const glow = block.glow ? 1 : 0;
+        const selfGlow = block.light > 0 ? block.light / 15 : 0;
 
         for (let f = 0; f < 6; f++) {
           const face = FACES[f];
@@ -124,20 +175,19 @@ export function buildChunkMesh(getBlock, cx, cz) {
           const tv = Math.floor(tile / ATLAS_TILES) / ATLAS_TILES;
           const tileSize = 1 / ATLAS_TILES;
 
-          // Tangent axes for AO sampling.
           const axis = face.n[0] !== 0 ? 0 : face.n[1] !== 0 ? 1 : 2;
-          const t1 = axis === 0 ? 1 : 0; // first tangent axis index
+          const t1 = axis === 0 ? 1 : 0;
           const t2 = axis === 2 ? 1 : 2;
 
           const aoVals = [0, 0, 0, 0];
           const isWater = block.render === 2;
-          const waterTop = isWater && face.n[1] === 1 && at(lx, y + 1, lz) !== id;
           const drop = isWater && at(lx, y + 1, lz) !== WATER ? 0.14 : 0;
+          const faceBL = Math.max(selfGlow, blAt(nx, ny, nz));
+          const faceSky = selfGlow > 0.7 ? 1 : skyAt(nx, ny, nz);
 
           for (let c = 0; c < 4; c++) {
             const corner = face.corners[c];
             const cp = corner.p;
-            // Direction from the face centre toward this corner along each tangent.
             const s1 = cp[t1] === 1 ? 1 : -1;
             const s2 = cp[t2] === 1 ? 1 : -1;
             const base = [nx, ny, nz];
@@ -156,9 +206,7 @@ export function buildChunkMesh(getBlock, cx, cz) {
             const v = tv + INSET + corner.uv[1] * (tileSize - 2 * INSET);
             let vy = y + cp[1];
             if (drop && cp[1] === 1) vy -= drop;
-            void waterTop;
-            const sky = glow ? 1 : skyAt(nx, ny, nz);
-            target.vertex(x0 + lx + cp[0], vy, z0 + lz + cp[2], u, v, face.shade, AO_LEVELS[ao], sky, glow);
+            target.vertex(x0 + lx + cp[0], vy, z0 + lz + cp[2], u, v, face.shade, AO_LEVELS[ao], faceSky, faceBL);
           }
           const flip = aoVals[0] + aoVals[2] < aoVals[1] + aoVals[3];
           target.quad(flip);
@@ -170,7 +218,6 @@ export function buildChunkMesh(getBlock, cx, cz) {
   return { opaque: opaque.finish(), cutout: cutout.finish(), water: water.finish() };
 }
 
-/** Count emitted faces for a single block position by meshing and inspecting... helper for tests. */
 export function countFacesForBlock(getBlock, x, y, z) {
   let faces = 0;
   const id = getBlock(x, y, z);

@@ -1,5 +1,5 @@
-// Player physics, AABB voxel collision and DDA voxel raycast. Pure JS (Node-testable).
-import { AIR, WATER, WORLD_H, isSolid } from './blocks.js';
+// Player physics, AABB voxel collision, fall tracking, and DDA voxel raycast. Pure JS.
+import { WATER, WORLD_H, isSolid, isTargetable } from './blocks.js';
 
 export const PLAYER_HALF_W = 0.3;
 export const PLAYER_HEIGHT = 1.8;
@@ -24,6 +24,9 @@ export function createPlayer(spawn) {
     headInWater: false,
     walked: 0,
     fallStart: spawn.y,
+    health: 20,  // 10 hearts (20 half-hearts)
+    hunger: 20,  // 10 drumsticks (20 half-drumsticks)
+    hurtTimer: 0,
   };
 }
 
@@ -53,7 +56,7 @@ export function boxCollides(world, p) {
   return false;
 }
 
-/** Would placing a block at (bx,by,bz) intersect the player? */
+/** Would placing a solid block at (bx,by,bz) intersect the player? */
 export function blockIntersectsPlayer(p, bx, by, bz) {
   const b = playerBox(p);
   return bx + 1 > b.minX && bx < b.maxX && by + 1 > b.minY && by < b.maxY && bz + 1 > b.minZ && bz < b.maxZ;
@@ -63,7 +66,6 @@ function moveAxis(world, p, axis, amount) {
   if (amount === 0) return false;
   p[axis] += amount;
   if (!boxCollides(world, p)) return false;
-  // Collided: back off to the block boundary.
   const b = playerBox(p);
   if (axis === 'y') {
     if (amount < 0) p.y = Math.floor(b.minY) + 1;
@@ -75,7 +77,6 @@ function moveAxis(world, p, axis, amount) {
     if (amount > 0) p.z = Math.floor(b.maxZ) - PLAYER_HALF_W - 1e-5;
     else p.z = Math.floor(b.minZ) + 1 + PLAYER_HALF_W + 1e-5;
   }
-  // Safety: if still colliding (e.g. corner cases), revert fully by binary search toward old pos.
   if (boxCollides(world, p)) {
     p[axis] -= amount;
   }
@@ -84,11 +85,11 @@ function moveAxis(world, p, axis, amount) {
 
 /**
  * Step player physics.
- * input: { forward, strafe, jump, down, sprint } forward/strafe in -1..1
- * Returns events: { landed, stepped, jumped }
+ * input: { forward, strafe, jump, down, sprint }
+ * Returns events: { landed, stepped, jumped, splashed, fallDistance, fellOut, moved }
  */
 export function stepPlayer(world, p, input, dt) {
-  const events = { landed: false, jumped: false, splashed: false };
+  const events = { landed: false, jumped: false, splashed: false, fallDistance: 0, fellOut: false, moved: 0 };
   if (!(dt > 0)) return events;
   dt = Math.min(dt, 0.05);
 
@@ -99,15 +100,15 @@ export function stepPlayer(world, p, input, dt) {
   if (p.inWater && !wasInWater) events.splashed = true;
 
   const sinY = Math.sin(p.yaw), cosY = Math.cos(p.yaw);
-  // yaw 0 looks toward -Z. forward = (-sin, -cos) in x,z? We'll define forward = (sin(yaw), -cos(yaw)) rotated.
-  let fx = -sinY, fz = -cosY;
-  let rx = cosY, rz = -sinY;
+  const fx = -sinY, fz = -cosY;
+  const rx = cosY, rz = -sinY;
   let mx = fx * (input.forward || 0) + rx * (input.strafe || 0);
   let mz = fz * (input.forward || 0) + rz * (input.strafe || 0);
   const len = Math.hypot(mx, mz);
   if (len > 1) { mx /= len; mz /= len; }
 
-  let speed = input.sprint ? SPRINT_SPEED : WALK_SPEED;
+  const canSprint = input.sprint && (p.flying || p.hunger > 4);
+  let speed = canSprint ? SPRINT_SPEED : WALK_SPEED;
   if (p.flying) speed = input.sprint ? FLY_SPRINT_SPEED : FLY_SPEED;
   else if (p.inWater) speed *= 0.6;
 
@@ -123,9 +124,9 @@ export function stepPlayer(world, p, input, dt) {
     if (input.down) vy -= FLY_SPEED * 0.8;
     p.vy += (vy - p.vy) * Math.min(1, 14 * dt);
   } else if (p.inWater) {
-    p.vy -= GRAVITY * 0.25 * dt;
-    if (p.vy < -3.2) p.vy = -3.2;
-    if (input.jump) p.vy += (4.2 - p.vy) * Math.min(1, 10 * dt);
+    p.vy -= GRAVITY * 0.22 * dt;
+    if (p.vy < -3.0) p.vy = -3.0;
+    if (input.jump) p.vy += (4.6 - p.vy) * Math.min(1, 10 * dt);
   } else {
     p.vy -= GRAVITY * dt;
     if (p.vy < -50) p.vy = -50;
@@ -139,7 +140,6 @@ export function stepPlayer(world, p, input, dt) {
   const px = p.x, pz = p.z;
   const wasGround = p.onGround;
 
-  // Sub-step large moves so fast flight cannot tunnel through thin walls.
   const maxMove = Math.max(Math.abs(p.vx * dt), Math.abs(p.vy * dt), Math.abs(p.vz * dt));
   const steps = Math.max(1, Math.ceil(maxMove / 0.4));
   const sdt = dt / steps;
@@ -158,28 +158,43 @@ export function stepPlayer(world, p, input, dt) {
   p.onGround = false;
   if (hitDown) p.onGround = true;
   else if (p.vy <= 0) {
-    // Ground probe just below the feet.
     const probe = { x: p.x, y: p.y - 0.02, z: p.z };
     if (boxCollides(world, probe)) p.onGround = true;
   }
-  if (p.onGround && !wasGround && hitY) events.landed = true;
-  if (p.flying && p.onGround && input.down) { /* stay flying until toggled */ }
+
+  if (p.flying || p.inWater) {
+    p.fallStart = p.y;
+  } else if (p.onGround) {
+    if (!wasGround && hitY) {
+      events.landed = true;
+      const dist = p.fallStart - p.y;
+      if (dist > 0) events.fallDistance = dist;
+    }
+    p.fallStart = p.y;
+  } else if (p.y > p.fallStart) {
+    p.fallStart = p.y;
+  }
 
   const moved = Math.hypot(p.x - px, p.z - pz);
+  events.moved = moved;
   if (p.onGround && !p.flying) p.walked += moved;
   events.stepped = p.onGround && !p.flying && moved > 0;
 
-  if (p.y < -20) {
-    // Fell out of the world: caller respawns.
-    events.fellOut = true;
-  }
+  if (p.y < -20) events.fellOut = true;
   return events;
 }
 
 /**
+ * Calculate Survival fall damage (in half-hearts) from a fall distance.
+ */
+export function computeFallDamage(fallDistance) {
+  if (!(fallDistance > 3.5)) return 0;
+  return Math.max(1, Math.floor(fallDistance - 3));
+}
+
+/**
  * 3D DDA voxel raycast (Amanatides & Woo).
- * Returns { x, y, z, nx, ny, nz, id, dist } of the first targetable block, or null.
- * Water is skipped (you can reach blocks through water).
+ * Targets all non-air, non-water blocks (including flowers, tall grass, and torches).
  */
 export function raycastVoxel(world, ox, oy, oz, dx, dy, dz, maxDist = REACH) {
   const len = Math.hypot(dx, dy, dz);
@@ -199,7 +214,7 @@ export function raycastVoxel(world, ox, oy, oz, dx, dy, dz, maxDist = REACH) {
   for (let i = 0; i < 256; i++) {
     if (y >= 0 && y < WORLD_H) {
       const id = world.getBlock(x, y, z);
-      if (id !== AIR && id !== WATER && isSolid(id) || (id !== AIR && id !== WATER)) {
+      if (isTargetable(id)) {
         return { x, y, z, nx, ny, nz, id, dist };
       }
     }
@@ -215,7 +230,6 @@ export function raycastVoxel(world, ox, oy, oz, dx, dy, dz, maxDist = REACH) {
   return null;
 }
 
-/** All values finite? */
 export function playerIsFinite(p) {
   return [p.x, p.y, p.z, p.vx, p.vy, p.vz, p.yaw, p.pitch].every(Number.isFinite);
 }

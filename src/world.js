@@ -1,13 +1,16 @@
-// Seeded procedural world, chunk storage, block deltas and save/load. Pure JS (Node-testable).
+// Seeded procedural world, chunk storage, BFS block-light, deltas, and v1->v2 save migration.
 import {
-  AIR, GRASS, DIRT, STONE, LOG, LEAVES, SAND, WATER, COAL_ORE, GOLD_ORE, DIAMOND_ORE,
-  SNOW_GRASS, BEDROCK, CHUNK_X, CHUNK_Z, WORLD_H, isValidBlockId, isSolid,
+  AIR, GRASS, DIRT, STONE, LOG, BIRCH_LOG, SPRUCE_LOG,
+  LEAVES, BIRCH_LEAVES, SPRUCE_LEAVES, SAND, WATER,
+  COAL_ORE, IRON_ORE, GOLD_ORE, DIAMOND_ORE,
+  SNOW_GRASS, BEDROCK, TALL_GRASS, POPPY, DANDELION, SUGAR_CANE,
+  CHUNK_X, CHUNK_Z, WORLD_H, isValidBlockId, isSolid, isOpaque, blockLightLevel, isLog,
 } from './blocks.js';
 
 export const SEA_LEVEL = 23;
 export const SNOW_LEVEL = 41;
 export const SAVE_KEY = 'pi-craft-save-v1';
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 
 const CHUNK_VOL = CHUNK_X * WORLD_H * CHUNK_Z;
 
@@ -86,7 +89,6 @@ export function randomSeed() {
   return (Math.floor(Math.random() * 0xffffffff) >>> 0) || 1;
 }
 
-/** Terrain surface height (top solid block y) for a column. */
 export function terrainHeight(x, z, seed) {
   const base = fbm2(x * 0.018, z * 0.018, seed, 4);
   const detail = fbm2(x * 0.07 + 50, z * 0.07 - 30, seed + 7, 3);
@@ -110,13 +112,13 @@ export class World {
   constructor(seed = 1337) {
     this.seed = normalizeSeed(seed);
     this.chunks = new Map();
-    this.deltas = new Map(); // "x,y,z" -> block id
-    this.dirtyChunks = new Set(); // chunks whose mesh must be rebuilt
+    this.deltas = new Map();
+    this.dirtyChunks = new Set();
+    this.lightSources = new Map(); // "x,y,z" -> light level (fast lookup for BFS)
     this.generatedCount = 0;
   }
 
   key(cx, cz) { return cx + ',' + cz; }
-
   hasChunk(cx, cz) { return this.chunks.has(this.key(cx, cz)); }
 
   getChunk(cx, cz) {
@@ -149,22 +151,22 @@ export class World {
           else if (y >= h - 3) id = sandy ? SAND : DIRT;
           else {
             id = STONE;
-            // Ore pockets: small blobs from 3D noise, rarer and deeper for better ores.
-            const n1 = valueNoise3(wx * 0.22, y * 0.3, wz * 0.22, seed + 31);
-            const n2 = valueNoise3(wx * 0.25 + 9, y * 0.33, wz * 0.25 - 4, seed + 57);
-            const n3 = valueNoise3(wx * 0.3 - 3, y * 0.36, wz * 0.3 + 8, seed + 91);
-            if (y <= 12 && n3 > 0.8) id = DIAMOND_ORE;
-            else if (y <= 22 && n2 > 0.79) id = GOLD_ORE;
-            else if (y <= h - 4 && n1 > 0.76) id = COAL_ORE;
+            const nCoal = valueNoise3(wx * 0.22, y * 0.3, wz * 0.22, seed + 31);
+            const nIron = valueNoise3(wx * 0.23 - 11, y * 0.31 + 5, wz * 0.23 + 7, seed + 43);
+            const nGold = valueNoise3(wx * 0.25 + 9, y * 0.33, wz * 0.25 - 4, seed + 57);
+            const nDiam = valueNoise3(wx * 0.3 - 3, y * 0.36, wz * 0.3 + 8, seed + 91);
+            if (y <= 12 && nDiam > 0.80) id = DIAMOND_ORE;
+            else if (y <= 22 && nGold > 0.79) id = GOLD_ORE;
+            else if (y <= 34 && y <= h - 4 && nIron > 0.76) id = IRON_ORE;
+            else if (y <= h - 4 && nCoal > 0.75) id = COAL_ORE;
           }
           data[chunkIndex(lx, y, lz)] = id;
         }
-        // Water fills up to sea level.
         for (let y = h + 1; y <= SEA_LEVEL; y++) data[chunkIndex(lx, y, lz)] = WATER;
       }
     }
 
-    // Caves + occasional surface cave mouths / overhangs (3D noise worms).
+    // Caves & overhangs
     for (let lz = 0; lz < CHUNK_Z; lz++) {
       for (let lx = 0; lx < CHUNK_X; lx++) {
         const wx = x0 + lx, wz = z0 + lz;
@@ -178,13 +180,12 @@ export class World {
           const b = valueNoise3(wx * 0.075 + 40, y * 0.11 - 20, wz * 0.075 + 40, seed + 202);
           const d = (a - 0.5) * (a - 0.5) + (b - 0.5) * (b - 0.5);
           const nearSurface = y > h - 3;
-          const threshold = nearSurface ? 0.0022 : 0.0045;
-          if (d < threshold) data[idx] = AIR;
+          if (d < (nearSurface ? 0.0022 : 0.0045)) data[idx] = AIR;
         }
       }
     }
 
-    // Trees: consider trunks from neighbouring columns so canopies cross chunk borders correctly.
+    // Trees (Oak, Birch, Spruce)
     for (let tz = z0 - 2; tz < z0 + CHUNK_Z + 2; tz++) {
       for (let tx = x0 - 2; tx < x0 + CHUNK_X + 2; tx++) {
         const tree = this.treeAt(tx, tz);
@@ -193,9 +194,42 @@ export class World {
       }
     }
 
-    // Apply saved player edits that fall inside this chunk.
+    // Ground plants: tall grass, poppies, dandelions on grass; sugar cane on sand near water.
+    for (let lz = 0; lz < CHUNK_Z; lz++) {
+      for (let lx = 0; lx < CHUNK_X; lx++) {
+        const wx = x0 + lx, wz = z0 + lz;
+        const h = heights[lz * CHUNK_X + lx];
+        if (h + 1 >= WORLD_H) continue;
+        const ground = data[chunkIndex(lx, h, lz)];
+        const above = data[chunkIndex(lx, h + 1, lz)];
+        if (above !== AIR) continue;
+        if (ground === GRASS) {
+          const r = hash2(wx, wz, seed + 909);
+          if (r < 0.095) data[chunkIndex(lx, h + 1, lz)] = TALL_GRASS;
+          else if (r < 0.109) data[chunkIndex(lx, h + 1, lz)] = POPPY;
+          else if (r < 0.123) data[chunkIndex(lx, h + 1, lz)] = DANDELION;
+        } else if (ground === SAND && h === SEA_LEVEL) {
+          const r = hash2(wx, wz, seed + 913);
+          if (r < 0.065) {
+            // Check if adjacent to water (terrainHeight < SEA_LEVEL)
+            const nearWater =
+              terrainHeight(wx + 1, wz, seed) < SEA_LEVEL ||
+              terrainHeight(wx - 1, wz, seed) < SEA_LEVEL ||
+              terrainHeight(wx, wz + 1, seed) < SEA_LEVEL ||
+              terrainHeight(wx, wz - 1, seed) < SEA_LEVEL;
+            if (nearWater) {
+              const caneH = 1 + Math.floor(hash2(wx, wz, seed + 914) * 3);
+              for (let k = 1; k <= caneH && h + k < WORLD_H; k++) {
+                if (data[chunkIndex(lx, h + k, lz)] === AIR) data[chunkIndex(lx, h + k, lz)] = SUGAR_CANE;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Apply saved deltas
     if (this.deltas.size) {
-      const prefix = null;
       for (const [k, id] of this.deltas) {
         const p = k.split(',');
         const x = +p[0], y = +p[1], z = +p[2];
@@ -203,21 +237,18 @@ export class World {
           data[chunkIndex(x - x0, y, z - z0)] = id;
         }
       }
-      void prefix;
     }
 
     this.generatedCount++;
     return { cx, cz, data };
   }
 
-  /** Returns { base, height } if a tree grows at this column, else null. */
   treeAt(x, z) {
     const seed = this.seed;
     const r = hash2(x, z, seed + 777);
     if (r > 0.018) return null;
     const h = terrainHeight(x, z, seed);
     if (h <= SEA_LEVEL + 1 || h >= SNOW_LEVEL - 1) return null;
-    // Keep trees apart: skip if a neighbour column with a lower hash also has a tree.
     for (let dz = -2; dz <= 2; dz++) {
       for (let dx = -2; dx <= 2; dx++) {
         if (dx === 0 && dz === 0) continue;
@@ -228,9 +259,12 @@ export class World {
         }
       }
     }
-    // Do not grow a tree where the trunk base was carved into a cave mouth.
-    const height = 4 + Math.floor(hash2(x, z, seed + 778) * 3);
-    return { base: h, height };
+    const biome = fbm2(x * 0.015 - 120, z * 0.015 + 80, seed + 888, 2);
+    let kind = 'oak';
+    if (biome > 0.60 || h > 34) kind = 'spruce';
+    else if (biome < 0.42) kind = 'birch';
+    const height = kind === 'spruce' ? 5 + Math.floor(hash2(x, z, seed + 778) * 3) : 4 + Math.floor(hash2(x, z, seed + 778) * 3);
+    return { base: h, height, kind };
   }
 
   stampTree(data, x0, z0, tx, tz, tree) {
@@ -241,22 +275,40 @@ export class World {
       if (onlyAir && data[idx] !== AIR) return;
       data[idx] = id;
     };
+    const logId = tree.kind === 'birch' ? BIRCH_LOG : tree.kind === 'spruce' ? SPRUCE_LOG : LOG;
+    const leafId = tree.kind === 'birch' ? BIRCH_LEAVES : tree.kind === 'spruce' ? SPRUCE_LEAVES : LEAVES;
     const topY = tree.base + tree.height;
-    // Canopy layers: two wide layers, then two smaller layers on top.
-    for (let y = topY - 2; y <= topY + 1; y++) {
-      const radius = y <= topY - 1 ? 2 : 1;
-      for (let dz = -radius; dz <= radius; dz++) {
-        for (let dx = -radius; dx <= radius; dx++) {
-          if (radius === 2 && Math.abs(dx) === 2 && Math.abs(dz) === 2) {
-            if (hash3(tx + dx, y, tz + dz, this.seed + 779) < 0.5) continue;
+
+    if (tree.kind === 'spruce') {
+      // Tiered pine canopy
+      for (let y = tree.base + 2; y <= topY + 1; y++) {
+        const fromTop = topY + 1 - y;
+        const radius = fromTop === 0 ? 0 : fromTop === 1 ? 1 : (fromTop % 2 === 0 ? 2 : 1);
+        for (let dz = -radius; dz <= radius; dz++) {
+          for (let dx = -radius; dx <= radius; dx++) {
+            if (radius === 2 && Math.abs(dx) === 2 && Math.abs(dz) === 2) continue;
+            if (dx === 0 && dz === 0 && y <= topY) continue;
+            put(tx + dx, y, tz + dz, leafId, true);
           }
-          if (dx === 0 && dz === 0 && y <= topY) continue; // trunk passes through
-          put(tx + dx, y, tz + dz, LEAVES, true);
         }
       }
+      put(tx, topY + 2, tz, leafId, true);
+    } else {
+      for (let y = topY - 2; y <= topY + 1; y++) {
+        const radius = y <= topY - 1 ? 2 : 1;
+        for (let dz = -radius; dz <= radius; dz++) {
+          for (let dx = -radius; dx <= radius; dx++) {
+            if (radius === 2 && Math.abs(dx) === 2 && Math.abs(dz) === 2) {
+              if (hash3(tx + dx, y, tz + dz, this.seed + 779) < 0.5) continue;
+            }
+            if (dx === 0 && dz === 0 && y <= topY) continue;
+            put(tx + dx, y, tz + dz, leafId, true);
+          }
+        }
+      }
+      put(tx, topY + 1, tz, leafId, true);
     }
-    put(tx, topY + 1, tz, LEAVES, true);
-    for (let y = tree.base + 1; y <= topY; y++) put(tx, y, tz, LOG, false);
+    for (let y = tree.base + 1; y <= topY; y++) put(tx, y, tz, logId, false);
   }
 
   getBlock(x, y, z) {
@@ -268,7 +320,6 @@ export class World {
     return c.data[chunkIndex(x - cx * CHUNK_X, y, z - cz * CHUNK_Z)];
   }
 
-  /** Read without generating: returns null if the chunk is not loaded. */
   peekBlock(x, y, z) {
     if (y < 0) return BEDROCK;
     if (y >= WORLD_H) return AIR;
@@ -282,27 +333,38 @@ export class World {
     return isSolid(this.getBlock(x, y, z));
   }
 
-  /**
-   * Set a block. Records a delta when it differs from generated terrain.
-   * Returns true if the block changed.
-   */
   setBlock(x, y, z, id, record = true) {
     x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
-    if (y < 1 || y >= WORLD_H) return false; // bedrock layer and sky are protected
+    if (y < 1 || y >= WORLD_H) return false;
     if (!isValidBlockId(id)) return false;
     const cx = Math.floor(x / CHUNK_X), cz = Math.floor(z / CHUNK_Z);
     const c = this.getChunk(cx, cz);
     const lx = x - cx * CHUNK_X, lz = z - cz * CHUNK_Z;
     const idx = chunkIndex(lx, y, lz);
-    if (c.data[idx] === id) return false;
-    if (c.data[idx] === BEDROCK) return false;
+    const prev = c.data[idx];
+    if (prev === id) return false;
+    if (prev === BEDROCK) return false;
     c.data[idx] = id;
-    if (record) this.deltas.set(x + ',' + y + ',' + z, id);
+    const dk = x + ',' + y + ',' + z;
+    if (record) this.deltas.set(dk, id);
+
+    const prevLight = blockLightLevel(prev);
+    const newLight = blockLightLevel(id);
+    if (newLight > 0) this.lightSources.set(dk, newLight);
+    else if (prevLight > 0) this.lightSources.delete(dk);
+
     this.markDirty(cx, cz);
     if (lx === 0) this.markDirty(cx - 1, cz);
     if (lx === CHUNK_X - 1) this.markDirty(cx + 1, cz);
     if (lz === 0) this.markDirty(cx, cz - 1);
     if (lz === CHUNK_Z - 1) this.markDirty(cx, cz + 1);
+
+    // If a light source changed, dirty neighbouring chunks within light reach too.
+    if (prevLight > 0 || newLight > 0) {
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) this.markDirty(cx + dx, cz + dz);
+      }
+    }
     return true;
   }
 
@@ -310,7 +372,75 @@ export class World {
     if (this.hasChunk(cx, cz)) this.dirtyChunks.add(this.key(cx, cz));
   }
 
-  /** Drop chunks farther than keepRadius from the player chunk to save memory. */
+  /**
+   * Compute BFS block-light volume (0..15) for chunk (cx, cz) padded by 1 block on X/Z.
+   * Fast-path returns null if no light sources are within 16 blocks of this chunk.
+   */
+  computeChunkLight(cx, cz) {
+    if (this.lightSources.size === 0) return null;
+    const x0 = cx * CHUNK_X, z0 = cz * CHUNK_Z;
+    const margin = 15;
+    const seeds = [];
+    for (const [k, lv] of this.lightSources) {
+      const p = k.split(',');
+      const sx = +p[0], sy = +p[1], sz = +p[2];
+      if (sx >= x0 - margin && sx < x0 + CHUNK_X + margin && sz >= z0 - margin && sz < z0 + CHUNK_Z + margin) {
+        seeds.push([sx, sy, sz, lv]);
+      }
+    }
+    if (seeds.length === 0) return null;
+
+    // Work in a 48x64x48 local light grid covering [x0-16 .. x0+31], [z0-16 .. z0+31].
+    const W = CHUNK_X + 32; // 48
+    const D = CHUNK_Z + 32; // 48
+    const offX = x0 - 16, offZ = z0 - 16;
+    const grid = new Uint8Array(W * WORLD_H * D);
+    const gidx = (gx, y, gz) => (y * D + gz) * W + gx;
+
+    const qx = [], qy = [], qz = [];
+    for (const [sx, sy, sz, lv] of seeds) {
+      const gx = sx - offX, gz = sz - offZ;
+      if (gx < 0 || gx >= W || gz < 0 || gz >= D || sy < 0 || sy >= WORLD_H) continue;
+      const gi = gidx(gx, sy, gz);
+      if (lv > grid[gi]) {
+        grid[gi] = lv;
+        qx.push(gx); qy.push(sy); qz.push(gz);
+      }
+    }
+
+    const dirs = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
+    let head = 0;
+    while (head < qx.length) {
+      const gx = qx[head], y = qy[head], gz = qz[head];
+      head++;
+      const lv = grid[gidx(gx, y, gz)];
+      if (lv <= 1) continue;
+      const nl = lv - 1;
+      for (let d = 0; d < 6; d++) {
+        const nx = gx + dirs[d][0], ny = y + dirs[d][1], nz = gz + dirs[d][2];
+        if (nx < 0 || nx >= W || nz < 0 || nz >= D || ny < 0 || ny >= WORLD_H) continue;
+        const ni = gidx(nx, ny, nz);
+        if (grid[ni] >= nl) continue;
+        const blk = this.peekBlock(offX + nx, ny, offZ + nz);
+        if (blk !== null && isOpaque(blk)) continue;
+        grid[ni] = nl;
+        qx.push(nx); qy.push(ny); qz.push(nz);
+      }
+    }
+
+    // Extract padded (18 x 64 x 18) slice for the mesher
+    const PW = CHUNK_X + 2, PD = CHUNK_Z + 2;
+    const out = new Uint8Array(PW * WORLD_H * PD);
+    for (let y = 0; y < WORLD_H; y++) {
+      for (let lz = -1; lz <= CHUNK_Z; lz++) {
+        for (let lx = -1; lx <= CHUNK_X; lx++) {
+          out[(y * PD + (lz + 1)) * PW + (lx + 1)] = grid[gidx(lx + 16, y, lz + 16)];
+        }
+      }
+    }
+    return out;
+  }
+
   unloadFar(pcx, pcz, keepRadius) {
     for (const [k, c] of this.chunks) {
       if (Math.abs(c.cx - pcx) > keepRadius || Math.abs(c.cz - pcz) > keepRadius) {
@@ -320,7 +450,6 @@ export class World {
     }
   }
 
-  /** Highest solid block y in a column. */
   surfaceY(x, z) {
     for (let y = WORLD_H - 1; y >= 0; y--) {
       if (isSolid(this.getBlock(x, y, z))) return y;
@@ -328,7 +457,6 @@ export class World {
     return 0;
   }
 
-  /** Find a safe spawn: dry, flat-ish grass near water and trees, with open sky above. */
   findSpawn() {
     let best = null;
     for (let r = 0; r < 220; r += 2) {
@@ -346,7 +474,6 @@ export class World {
       if (best && r > 60) break;
     }
     if (best) return this.spawnPoint(best.x, best.z);
-    // Fallback: stand on top of whatever is at the origin.
     const y = this.surfaceY(0, 0);
     return { x: 0.5, y: y + 1, z: 0.5 };
   }
@@ -356,10 +483,10 @@ export class World {
     const top = this.getBlock(x, y, z);
     if (top !== GRASS) return null;
     if (y <= SEA_LEVEL) return null;
-    // Head room
-    for (let yy = y + 1; yy <= y + 3; yy++) if (this.getBlock(x, yy, z) !== AIR) return null;
-    let flat = true;
-    let nearWater = false, nearTree = false;
+    for (let yy = y + 1; yy <= y + 3; yy++) {
+      if (isSolid(this.getBlock(x, yy, z)) || this.getBlock(x, yy, z) === WATER) return null;
+    }
+    let flat = true, nearWater = false, nearTree = false;
     for (let dz = -3; dz <= 3; dz++) {
       for (let dx = -3; dx <= 3; dx++) {
         const sy = this.surfaceY(x + dx, z + dz);
@@ -372,7 +499,7 @@ export class World {
     for (let dz = -8; dz <= 8 && !nearTree; dz++) {
       for (let dx = -8; dx <= 8; dx++) {
         for (let yy = y; yy <= y + 8; yy++) {
-          if (this.getBlock(x + dx, yy, z + dz) === LOG) { nearTree = true; break; }
+          if (isLog(this.getBlock(x + dx, yy, z + dz))) { nearTree = true; break; }
         }
         if (nearTree) break;
       }
@@ -398,14 +525,14 @@ export class World {
   }
 
   /**
-   * Parse a save string. Returns { seed, deltas: Map, extra } or null if malformed.
+   * Parse v1 (legacy) or v2 save string. Returns { version, seed, deltas, extra } or null.
    */
   static parseSave(text) {
     if (typeof text !== 'string' || !text.length) return null;
     let obj;
     try { obj = JSON.parse(text); } catch { return null; }
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
-    if (obj.v !== SAVE_VERSION) return null;
+    if (obj.v !== 1 && obj.v !== SAVE_VERSION) return null;
     if (!Number.isInteger(obj.seed)) return null;
     if (!Array.isArray(obj.deltas) || obj.deltas.length % 4 !== 0) return null;
     const deltas = new Map();
@@ -418,10 +545,9 @@ export class World {
     }
     const extra = { ...obj };
     delete extra.v; delete extra.seed; delete extra.deltas;
-    return { seed: obj.seed >>> 0, deltas, extra };
+    return { version: obj.v, seed: obj.seed >>> 0, deltas, extra };
   }
 
-  /** Load deltas from storage. Returns parsed save or null (fresh world). */
   loadFrom(storage, key = SAVE_KEY) {
     let text = null;
     try { text = storage.getItem(key); } catch { return null; }
@@ -429,6 +555,11 @@ export class World {
     if (!parsed) return null;
     this.seed = parsed.seed;
     this.deltas = parsed.deltas;
+    this.lightSources.clear();
+    for (const [k, id] of this.deltas) {
+      const lv = blockLightLevel(id);
+      if (lv > 0) this.lightSources.set(k, lv);
+    }
     this.chunks.clear();
     this.dirtyChunks.clear();
     return parsed;

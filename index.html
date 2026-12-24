@@ -11,6 +11,8 @@
 <body>
   <canvas id="game" aria-label="Pi Craft 3D block world"></canvas>
 
+  <div id="underwater" aria-hidden="true"></div>
+  <div id="hurt-flash" aria-hidden="true"></div>
   <div id="crosshair" aria-hidden="true">+</div>
   <div id="block-label"></div>
   <div id="fps" title="Position and frames per second"></div>
@@ -20,13 +22,20 @@
   <div id="topbar">
     <button id="quality-btn" class="mini" type="button">Quality: Balanced</button>
     <button id="day-btn" class="mini" type="button">Day</button>
-    <button id="blocks-btn" class="mini" type="button" title="All blocks (B)">Blocks</button>
+    <button id="inv-btn" class="mini" type="button" title="Inventory & Crafting (I / B / Tab)">Craft</button>
     <button id="fps-btn" class="mini" type="button" title="Show or hide FPS">FPS</button>
-    <button id="sound-btn" class="mini" type="button" title="Sound on/off">🔊</button>
+    <button id="sound-btn" class="mini" type="button" title="Sound effects on/off">🔊</button>
+    <button id="music-btn" class="mini" type="button" title="Peaceful piano on/off">🎵</button>
     <button id="menu-btn" class="mini" type="button" title="Menu (Esc)">☰</button>
   </div>
 
-  <div id="hotbar" aria-label="Hotbar"></div>
+  <div id="hud-bottom">
+    <div id="status-bars">
+      <div id="hearts" class="stat-row" aria-label="Health"></div>
+      <div id="hunger" class="stat-row" aria-label="Hunger"></div>
+    </div>
+    <div id="hotbar" aria-label="Hotbar"></div>
+  </div>
 
   <div id="touch" aria-hidden="false">
     <div id="touch-move">
@@ -38,8 +47,8 @@
       </div>
     </div>
     <div id="touch-actions">
-      <button id="t-break" class="tbtn" type="button">⛏ Break</button>
-      <button id="t-place" class="tbtn" type="button">▣ Place</button>
+      <button id="t-break" class="tbtn" type="button">⛏ Mine</button>
+      <button id="t-place" class="tbtn" type="button">▣ Use</button>
       <button id="t-jump" class="tbtn" type="button">⤒ Jump</button>
       <button id="t-fly" class="tbtn" type="button">Fly</button>
       <button id="t-flydown" class="tbtn" type="button">⤓ Down</button>
@@ -50,6 +59,10 @@
     <div class="panel title-panel">
       <h1 class="logo">PI CRAFT</h1>
       <p class="tagline">A fast 3D block world for Raspberry Pi</p>
+      <div class="mode-row" role="group" aria-label="Game Mode">
+        <button class="mini m on" type="button" data-mode="survival">Survival (Gather &amp; Craft)</button>
+        <button class="mini m" type="button" data-mode="creative">Creative (Free Build)</button>
+      </div>
       <button id="play-btn" class="big" type="button">PLAY</button>
       <div class="quality-row" role="group" aria-label="Quality">
         <button class="mini q" type="button" data-quality="lite">Pi Lite</button>
@@ -57,13 +70,12 @@
         <button class="mini q" type="button" data-quality="high">High</button>
       </div>
       <div class="legend">
-        <div><b>Move</b> W A S D</div>
+        <div><b>Move</b> W A S D &nbsp; <b>Jump</b> Space &nbsp; <b>Sprint</b> Shift</div>
         <div><b>Look</b> Mouse (click to lock) · drag · arrow keys</div>
-        <div><b>Jump</b> Space &nbsp; <b>Sprint</b> Shift</div>
-        <div><b>Fly</b> F or double-tap Space · Space up · C / Q down</div>
-        <div><b>Break</b> Left click · X / Z &nbsp; <b>Place</b> Right click · E / R</div>
-        <div><b>Hotbar</b> 1–9 or scroll &nbsp; <b>All blocks</b> B / I</div>
-        <div><b>Menu</b> Esc / P &nbsp; <b>FPS counter</b> F3</div>
+        <div><b>Mine / Boop</b> Hold Left click · X / Z &nbsp; <b>Place / Use / Eat</b> Right click · E / R</div>
+        <div><b>Inventory &amp; Craft</b> I / B / Tab &nbsp; <b>Hotbar</b> 1–9 or scroll</div>
+        <div><b>Creative Fly</b> F or double-tap Space · Space up · C / Q down</div>
+        <div><b>Menu</b> Esc / P &nbsp; <b>FPS</b> F3</div>
       </div>
     </div>
   </div>
@@ -72,6 +84,10 @@
     <div class="panel">
       <h2>Game Menu</h2>
       <button id="resume-btn" class="big" type="button">Resume</button>
+      <div class="mode-row" role="group" aria-label="Game Mode">
+        <button class="mini m" type="button" data-mode="survival">Survival</button>
+        <button class="mini m" type="button" data-mode="creative">Creative</button>
+      </div>
       <div class="quality-row" role="group" aria-label="Quality">
         <button class="mini q" type="button" data-quality="lite">Pi Lite</button>
         <button class="mini q" type="button" data-quality="balanced">Balanced</button>
@@ -80,25 +96,68 @@
       <div class="menu-grid">
         <button id="pause-day" class="btn" type="button">Time: Day</button>
         <button id="pause-fly" class="btn" type="button">Fly: Off</button>
-        <button id="pause-blocks" class="btn" type="button">All Blocks</button>
+        <button id="pause-inv" class="btn" type="button">Inventory &amp; Craft</button>
         <button id="pause-sound" class="btn" type="button">Sound: On</button>
+        <button id="pause-music" class="btn" type="button">Piano: Off</button>
         <button id="respawn-btn" class="btn" type="button">Respawn at Surface</button>
-        <button id="reset-btn" class="btn warn" type="button">New World (Reset)</button>
+        <button id="reset-btn" class="btn warn" type="button">New Survival World</button>
+        <button id="reset-creative-btn" class="btn warn" type="button">New Creative World</button>
       </div>
-      <p class="hint">Your blocks save automatically in this browser.</p>
+      <p class="hint">Your world and inventory save automatically in this browser.</p>
+    </div>
+  </div>
+
+  <div id="inv-modal" class="overlay" hidden>
+    <div class="panel inv-panel">
+      <div class="inv-head">
+        <h2 id="inv-title">Inventory &amp; Crafting</h2>
+        <button id="inv-close" class="mini" type="button">Close (Esc)</button>
+      </div>
+      <div class="inv-body">
+        <div class="inv-left">
+          <div id="craft-box">
+            <div class="subhead" id="craft-label">2×2 Crafting (click an item below, then click a grid square)</div>
+            <div class="craft-area">
+              <div id="craft-grid" class="craft-grid g2"></div>
+              <div class="craft-arrow">➡</div>
+              <button id="craft-out" class="inv-slot out-slot" type="button" title="Click to craft"></button>
+              <button id="craft-clear" class="mini" type="button" title="Return grid items">Clear</button>
+            </div>
+          </div>
+          <div id="furnace-box" hidden>
+            <div class="subhead">Furnace Smelting (uses 1 Coal or Wood per item)</div>
+            <div id="smelt-list" class="recipe-list"></div>
+          </div>
+          <div class="subhead">Backpack (click two slots to move or swap)</div>
+          <div id="backpack-grid" class="inv-grid"></div>
+          <div class="subhead">Hotbar (1–9)</div>
+          <div id="inv-hotbar-grid" class="inv-grid"></div>
+        </div>
+        <div class="inv-right" id="recipe-col">
+          <div class="subhead">Quick Craft</div>
+          <div id="recipe-list" class="recipe-list"></div>
+        </div>
+      </div>
     </div>
   </div>
 
   <div id="picker" class="overlay" hidden>
     <div class="panel">
-      <h2>All Blocks</h2>
-      <p class="hint">Pick a block for hotbar slot <span id="picker-slot">1</span>.</p>
+      <h2>Creative Blocks &amp; Tools</h2>
+      <p class="hint">Pick an unlimited stack for hotbar slot <span id="picker-slot">1</span>.</p>
       <div id="picker-grid"></div>
       <button id="picker-close" class="btn" type="button">Close</button>
+    </div>
+  </div>
+
+  <div id="dead" class="overlay" hidden>
+    <div class="panel dead-panel">
+      <h2 class="dead-title">You Fell!</h2>
+      <p class="hint">Your world is still safe. Respawn back on the surface to keep playing.</p>
+      <button id="dead-respawn" class="big" type="button">Respawn</button>
     </div>
   </div>
 
   <script type="module" src="src/game.js"></script>
 </body>
 </html>
-
