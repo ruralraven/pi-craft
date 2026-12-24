@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#6fa8dc" />
+  <title>Pi Craft</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23865f3a'/%3E%3Crect width='16' height='5' fill='%236aaa40'/%3E%3Crect y='5' width='16' height='2' fill='%235a9436'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <canvas id="game" aria-label="Pi Craft 3D block world"></canvas>
+
+  <div id="crosshair" aria-hidden="true">+</div>
+  <div id="block-label"></div>
+  <div id="fps" title="Position and frames per second"></div>
+  <div id="toast"></div>
+  <div id="webgl-error" hidden></div>
+
+  <div id="topbar">
+    <button id="quality-btn" class="mini" type="button">Quality: Balanced</button>
+    <button id="day-btn" class="mini" type="button">Day</button>
+    <button id="blocks-btn" class="mini" type="button" title="All blocks (B)">Blocks</button>
+    <button id="fps-btn" class="mini" type="button" title="Show or hide FPS">FPS</button>
+    <button id="sound-btn" class="mini" type="button" title="Sound on/off">🔊</button>
+    <button id="menu-btn" class="mini" type="button" title="Menu (Esc)">☰</button>
+  </div>
+
+  <div id="hotbar" aria-label="Hotbar"></div>
+
+  <div id="touch" aria-hidden="false">
+    <div id="touch-move">
+      <button id="t-up" class="tbtn" type="button">▲</button>
+      <div class="trow">
+        <button id="t-left" class="tbtn" type="button">◀</button>
+        <button id="t-down" class="tbtn" type="button">▼</button>
+        <button id="t-right" class="tbtn" type="button">▶</button>
+      </div>
+    </div>
+    <div id="touch-actions">
+      <button id="t-break" class="tbtn" type="button">⛏ Break</button>
+      <button id="t-place" class="tbtn" type="button">▣ Place</button>
+      <button id="t-jump" class="tbtn" type="button">⤒ Jump</button>
+      <button id="t-fly" class="tbtn" type="button">Fly</button>
+      <button id="t-flydown" class="tbtn" type="button">⤓ Down</button>
+    </div>
+  </div>
+
+  <div id="title" class="overlay">
+    <div class="panel title-panel">
+      <h1 class="logo">PI CRAFT</h1>
+      <p class="tagline">A fast 3D block world for Raspberry Pi</p>
+      <button id="play-btn" class="big" type="button">PLAY</button>
+      <div class="quality-row" role="group" aria-label="Quality">
+        <button class="mini q" type="button" data-quality="lite">Pi Lite</button>
+        <button class="mini q" type="button" data-quality="balanced">Balanced</button>
+        <button class="mini q" type="button" data-quality="high">High</button>
+      </div>
+      <div class="legend">
+        <div><b>Move</b> W A S D</div>
+        <div><b>Look</b> Mouse (click to lock) · drag · arrow keys</div>
+        <div><b>Jump</b> Space &nbsp; <b>Sprint</b> Shift</div>
+        <div><b>Fly</b> F or double-tap Space · Space up · C / Q down</div>
+        <div><b>Break</b> Left click · X / Z &nbsp; <b>Place</b> Right click · E / R</div>
+        <div><b>Hotbar</b> 1–9 or scroll &nbsp; <b>All blocks</b> B / I</div>
+        <div><b>Menu</b> Esc / P &nbsp; <b>FPS counter</b> F3</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="pause" class="overlay" hidden>
+    <div class="panel">
+      <h2>Game Menu</h2>
+      <button id="resume-btn" class="big" type="button">Resume</button>
+      <div class="quality-row" role="group" aria-label="Quality">
+        <button class="mini q" type="button" data-quality="lite">Pi Lite</button>
+        <button class="mini q" type="button" data-quality="balanced">Balanced</button>
+        <button class="mini q" type="button" data-quality="high">High</button>
+      </div>
+      <div class="menu-grid">
+        <button id="pause-day" class="btn" type="button">Time: Day</button>
+        <button id="pause-fly" class="btn" type="button">Fly: Off</button>
+        <button id="pause-blocks" class="btn" type="button">All Blocks</button>
+        <button id="pause-sound" class="btn" type="button">Sound: On</button>
+        <button id="respawn-btn" class="btn" type="button">Respawn at Surface</button>
+        <button id="reset-btn" class="btn warn" type="button">New World (Reset)</button>
+      </div>
+      <p class="hint">Your blocks save automatically in this browser.</p>
+    </div>
+  </div>
+
+  <div id="picker" class="overlay" hidden>
+    <div class="panel">
+      <h2>All Blocks</h2>
+      <p class="hint">Pick a block for hotbar slot <span id="picker-slot">1</span>.</p>
+      <div id="picker-grid"></div>
+      <button id="picker-close" class="btn" type="button">Close</button>
+    </div>
+  </div>
+
+  <script type="module" src="src/game.js"></script>
+</body>
+</html>
+
