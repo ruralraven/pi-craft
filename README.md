@@ -1,4 +1,4 @@
-# Pi Craft (v3.0)
+# Pi Craft (v3.1)
 
 Pi Craft is a crisp, fast 3D block sandbox game built with plain WebGL1 and zero external downloads, tuned to run smoothly in Chromium on a **Raspberry Pi** as well as desktop and mobile browsers.
 
@@ -6,7 +6,14 @@ It is a custom lightweight game made for fun. It is **not** official Minecraft (
 
 Play it live here: https://ruralraven.github.io/pi-craft/
 
-## What's New in v3.0
+## What's New in v3.1
+
+- **Tool Durability:** Wooden (59), Stone (131), Iron (250), and Diamond (1561) pickaxes, axes, and shovels wear down as you mine in Survival with a green → yellow → red durability bar, durability tooltip, and a crisp break snap sound when they wear out. (Creative tools never break!)
+- **4 Difficulty Levels:** Choose **Peaceful**, **Easy**, **Normal** (default), or **Hard** on the Title Screen or Pause Menu. Peaceful disables hunger drain, adds gentle heart regeneration, and keeps nights enemy-free. Easy, Normal, and Hard spawn kid-safe bouncy **Green Slime Cubes** and glowing **Purple Night Cubes** at night that you can bonk for Coal, Iron, Apples, and XP!
+- **XP Bar & Levels:** Classic green XP bar and level number above the hotbar — earn XP by mining ores, smelting in the Furnace, crafting tools/tables/furnaces, and popping night slimes, with a cheerful level-up chime.
+- **Immediate Smooth Mouse Look & 32×32 Detailed World:** Move your mouse up/down/left/right to look smoothly right away (with sensitivity & Invert Y controls), 32×32 pixel textures, flowers, mushrooms, pumpkins, mossy boulders, torch flames & smoke, ground contact shadows, sprint & landing dust puffs, compass facing (**N / E / S / W**), detailed animals, and true 3D voxel held tools.
+
+## Core Features
 
 - **Survival Mode (default):** Start empty-handed and gather everything yourself! Punch trees to collect logs, craft Planks, Sticks, and a Crafting Table, make Wooden → Stone → Iron → Diamond tools, mine ores, smelt Iron & Gold in a Furnace, and keep your **10 Hearts** and **10 Hunger** drumsticks full by eating Apples from tree leaves.
 - **Creative Mode:** Switch to Creative on the Title or Pause menu for unlimited blocks, instant break, and flying.

@@ -671,6 +671,9 @@ export class Renderer {
     // Friendly blocky mobs
     if (frame.mobs && frame.mobs.length) this.drawMobs(frame.mobs, frame);
 
+    // Kid-safe night slimes & purple night cubes
+    if (frame.nightMobs && frame.nightMobs.length) this.drawNightMobs(frame.nightMobs, frame);
+
     // Spinning dropped items
     if (frame.drops && frame.drops.length) this.drawDrops(frame.drops, frame);
 
@@ -857,6 +860,73 @@ export class Renderer {
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.DYNAMIC_DRAW);
       const model = mat4TRS(m.x, m.y, m.z, 0, m.yaw, 0, 1, 1, 1);
       this.drawBoxBuffer(this.dynBuf, arr.length / 9, this.view, model, light, 1, true, frame);
+    }
+  }
+
+
+  drawNightMobs(nightMobs, frame) {
+    const gl = this.gl;
+    const baseLight = 0.42 + 0.58 * frame.daylight;
+    const flashMix = (col, f) => [
+      col[0] + (1 - col[0]) * f,
+      col[1] + (1 - col[1]) * f,
+      col[2] + (1 - col[2]) * f,
+    ];
+    for (const m of nightMobs) {
+      const shR = m.size * 0.62;
+      if (m.shadowY != null) {
+        const hGap = Math.max(0, m.y - m.shadowY);
+        const sAlpha = Math.max(0, 0.36 - hGap * 0.07);
+        if (sAlpha > 0.02) this.drawContactShadow(m.x, m.shadowY, m.z, shR * (1 - Math.min(0.4, hGap * 0.07)), sAlpha, frame);
+      }
+      const arr = [];
+      const f = m.hitFlash > 0 ? 0.8 : 0;
+      const s = m.size;
+      // Cute squash-and-stretch when hopping
+      const stretchY = m.onGround ? 0.92 + Math.sin((frame.time || 0) * 5 + m.seed) * 0.05 : Math.max(0.85, Math.min(1.22, 1 + m.vy * 0.03));
+      const stretchXZ = 1 / Math.sqrt(stretchY);
+      const w = s * stretchXZ;
+      const h = s * stretchY;
+
+      if (m.type === 'purple_cube') {
+        const body = flashMix([0.52, 0.22, 0.84], f);
+        const trim = flashMix([0.72, 0.46, 0.98], f);
+        const dark = flashMix([0.32, 0.12, 0.54], f);
+        const eye = flashMix([1.0, 0.95, 0.25], f);
+        // Main violet cube + glowing lavender crown + cute floating side nubs
+        pushBox(arr, 0, h * 0.5, 0, w, h, w, body);
+        pushBox(arr, 0, h * 0.94, 0, w * 0.86, h * 0.16, w * 0.86, trim);
+        pushBox(arr, 0, h * 0.12, 0, w * 0.92, h * 0.16, w * 0.92, dark);
+        const bob = Math.sin((frame.time || 0) * 6 + m.seed) * 0.06;
+        pushBox(arr, -w * 0.62, h * 0.52 + bob, 0.04, w * 0.18, h * 0.34, w * 0.24, trim);
+        pushBox(arr, w * 0.62, h * 0.52 - bob, 0.04, w * 0.18, h * 0.34, w * 0.24, trim);
+        // Bright glowing yellow pixel eyes + tiny brow
+        pushBox(arr, -w * 0.22, h * 0.58, w * 0.51, w * 0.18, h * 0.16, 0.05, eye);
+        pushBox(arr, w * 0.22, h * 0.58, w * 0.51, w * 0.18, h * 0.16, 0.05, eye);
+        pushBox(arr, 0, h * 0.34, w * 0.51, w * 0.28, h * 0.08, 0.04, dark);
+      } else {
+        // Bouncy Green Slime Cube
+        const lime = flashMix([0.34, 0.88, 0.28], f);
+        const core = flashMix([0.18, 0.62, 0.16], f);
+        const hi = flashMix([0.64, 0.98, 0.52], f);
+        const eye = flashMix([0.07, 0.14, 0.07], f);
+        pushBox(arr, 0, h * 0.5, 0, w, h, w, lime);
+        pushBox(arr, 0, h * 0.44, 0, w * 0.68, h * 0.58, w * 0.68, core);
+        pushBox(arr, 0, h * 0.92, 0, w * 0.82, h * 0.12, w * 0.82, hi);
+        // Cute pixel eyes + cheerful mouth
+        pushBox(arr, -w * 0.21, h * 0.56, w * 0.51, w * 0.17, h * 0.17, 0.05, eye);
+        pushBox(arr, w * 0.21, h * 0.56, w * 0.51, w * 0.17, h * 0.17, 0.05, eye);
+        pushBox(arr, -w * 0.23, h * 0.60, w * 0.54, w * 0.05, h * 0.05, 0.02, [0.95, 1.0, 0.92]);
+        pushBox(arr, w * 0.19, h * 0.60, w * 0.54, w * 0.05, h * 0.05, 0.02, [0.95, 1.0, 0.92]);
+        pushBox(arr, 0, h * 0.34, w * 0.51, w * 0.20, h * 0.09, 0.05, eye);
+      }
+
+      const data = new Float32Array(arr);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.dynBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+      const model = mat4TRS(m.x, m.y, m.z, 0, m.yaw, 0, 1, 1, 1);
+      const mobLight = m.type === 'purple_cube' ? Math.max(baseLight, 0.88) : Math.max(baseLight, 0.68);
+      this.drawBoxBuffer(this.dynBuf, data.length / 9, this.view, model, mobLight, 1.0, true, frame);
     }
   }
 

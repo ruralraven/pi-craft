@@ -188,4 +188,26 @@ export class SoundFX {
   tick() {
     this.tone({ freq: 900, dur: 0.035, type: 'square', gain: 0.06 });
   }
+
+  toolBreak() {
+    this.burst({ dur: 0.14, freq: 1800, q: 1.2, gain: 0.48, type: 'highpass' });
+    this.tone({ freq: 380, dur: 0.08, type: 'square', gain: 0.22, slide: -240 });
+    this.tone({ freq: 190, dur: 0.11, type: 'triangle', gain: 0.24, delay: 0.05, slide: -110 });
+  }
+
+  slimeBonk(popped = false) {
+    if (popped) {
+      this.tone({ freq: 320, dur: 0.09, type: 'sine', gain: 0.28, slide: 420 });
+      this.burst({ dur: 0.11, freq: 1200, q: 1.4, gain: 0.26 });
+    } else {
+      this.tone({ freq: 240, dur: 0.1, type: 'sine', gain: 0.24, slide: 140 });
+      this.burst({ dur: 0.06, freq: 900, q: 1.2, gain: 0.18 });
+    }
+  }
+
+  levelUp() {
+    this.tone({ freq: 784, dur: 0.1, type: 'triangle', gain: 0.22 });
+    this.tone({ freq: 988, dur: 0.11, type: 'triangle', gain: 0.22, delay: 0.08 });
+    this.tone({ freq: 1175, dur: 0.18, type: 'sine', gain: 0.24, delay: 0.16 });
+  }
 }

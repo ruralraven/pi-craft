@@ -1,4 +1,4 @@
-// Node logic checks for Pi Craft v3.0.
+// Node logic checks for Pi Craft v3.1.
 import assert from 'node:assert/strict';
 import {
   AIR, GRASS, DIRT, STONE, COBBLE, LOG, BIRCH_LOG, PLANKS, WATER, GLASS, LEAVES, BEDROCK,
@@ -6,15 +6,16 @@ import {
   TALL_GRASS, POPPY, CRAFTING_TABLE, FURNACE,
   ITEM_STICK, ITEM_COAL, ITEM_IRON_INGOT, ITEM_GOLD_INGOT, ITEM_DIAMOND, ITEM_APPLE,
   BLOCKS, WOOD_PICKAXE, STONE_PICKAXE, IRON_PICKAXE, DIAMOND_PICKAXE,
-  MOSSY_COBBLE, PUMPKIN, CORNFLOWER, OXEYE_DAISY, RED_MUSHROOM, BROWN_MUSHROOM, WOOD_AXE, WOOD_SHOVEL,
-  faceVisible, CHUNK_X, WORLD_H, getBreakTime, canHarvest, harvestHint, getBlockDrops,
+  MOSSY_COBBLE, PUMPKIN, CORNFLOWER, OXEYE_DAISY, RED_MUSHROOM, BROWN_MUSHROOM, WOOD_AXE, STONE_AXE, IRON_AXE, DIAMOND_AXE, WOOD_SHOVEL, STONE_SHOVEL, IRON_SHOVEL, DIAMOND_SHOVEL,
+  faceVisible, CHUNK_X, WORLD_H, getBreakTime, canHarvest, harvestHint, getBlockDrops, getToolMaxDurability, isTool,
 } from '../src/blocks.js';
 import { World, terrainHeight, SAVE_KEY } from '../src/world.js';
 import { buildChunkMesh, countFacesForBlock, FACES } from '../src/mesher.js';
 import {
-  createPlayer, stepPlayer, raycastVoxel, blockIntersectsPlayer, boxCollides, playerIsFinite, computeFallDamage, cameraForward, cameraRight, applyMouseLook, contactShadowY } from '../src/physics.js';
+  createPlayer, stepPlayer, raycastVoxel, blockIntersectsPlayer, boxCollides, playerIsFinite, computeFallDamage, cameraForward, cameraRight, applyMouseLook, contactShadowY,
+  DIFFICULTIES, normalizeDifficulty, xpToNext, addXp, compassFacing } from '../src/physics.js';
 import {
-  createInventory, addItem, countItem, RECIPES, SMELT_RECIPES,
+  createInventory, sanitizeInventory, createToolSlot, damageToolSlot, addItem, countItem, RECIPES, SMELT_RECIPES,
   canCraft, quickCraft, matchGrid, canSmelt, smeltItem,
 } from '../src/inventory.js';
 import { EntityManager } from '../src/entities.js';
@@ -369,6 +370,159 @@ ok('v3 blocks/flora exist, harvest cleanly, generate in world, and contactShadow
   const sp = w.findSpawn();
   const sy = contactShadowY(w, sp.x, sp.y + 2, sp.z);
   assert.ok(sy !== null && Math.abs(sy - sp.y) <= 1.5, 'contactShadowY finds ground near spawn: ' + sy + ' vs ' + sp.y);
+});
+
+
+ok('v3.1 tool durability: max values 59/131/250/1561, decrement, break at 0, Creative immunity, legacy fill-in', () => {
+  assert.equal(getToolMaxDurability(WOOD_PICKAXE), 59);
+  assert.equal(getToolMaxDurability(WOOD_AXE), 59);
+  assert.equal(getToolMaxDurability(WOOD_SHOVEL), 59);
+  assert.equal(getToolMaxDurability(STONE_PICKAXE), 131);
+  assert.equal(getToolMaxDurability(STONE_AXE), 131);
+  assert.equal(getToolMaxDurability(STONE_SHOVEL), 131);
+  assert.equal(getToolMaxDurability(IRON_PICKAXE), 250);
+  assert.equal(getToolMaxDurability(IRON_AXE), 250);
+  assert.equal(getToolMaxDurability(IRON_SHOVEL), 250);
+  assert.equal(getToolMaxDurability(DIAMOND_PICKAXE), 1561);
+  assert.equal(getToolMaxDurability(DIAMOND_AXE), 1561);
+  assert.equal(getToolMaxDurability(DIAMOND_SHOVEL), 1561);
+  assert.equal(isTool(WOOD_PICKAXE), true);
+  assert.equal(isTool(LOG), false);
+
+  const inv = createInventory('survival');
+  addItem(inv, WOOD_PICKAXE, 1);
+  assert.equal(inv[0].durability, 59);
+
+  // Creative never decreases durability
+  const creRes = damageToolSlot(inv, 0, 1, 'creative');
+  assert.equal(creRes.damaged, false);
+  assert.equal(inv[0].durability, 59);
+
+  // Survival decrements and breaks cleanly at 0
+  const r1 = damageToolSlot(inv, 0, 1, 'survival');
+  assert.equal(r1.damaged, true);
+  assert.equal(r1.broke, false);
+  assert.equal(r1.remaining, 58);
+  assert.equal(inv[0].durability, 58);
+
+  const rBreak = damageToolSlot(inv, 0, 58, 'survival');
+  assert.equal(rBreak.damaged, true);
+  assert.equal(rBreak.broke, true);
+  assert.equal(rBreak.remaining, 0);
+  assert.equal(inv[0], null);
+
+  // Legacy v1/v2/v3.0 save without durability fills in full max durability
+  const legacyRaw = [{ id: IRON_PICKAXE, count: 1 }, { id: STONE_AXE, count: 1, durability: 42 }, { id: LOG, count: 5 }];
+  const san = sanitizeInventory(legacyRaw, 'survival');
+  assert.equal(san[0].durability, 250);
+  assert.equal(san[1].durability, 42);
+  assert.equal(san[2].count, 5);
+  assert.equal(san[2].durability, undefined);
+});
+
+ok('v3.1 all 4 Difficulties: Peaceful/Easy/Normal/Hard multipliers, caps, night spawns, despawn & bonk', () => {
+  assert.equal(DIFFICULTIES.peaceful.hungerMult, 0.0);
+  assert.equal(DIFFICULTIES.peaceful.damageMult, 0.5);
+  assert.equal(DIFFICULTIES.peaceful.maxNightBalanced, 0);
+  assert.equal(DIFFICULTIES.easy.hungerMult, 0.6);
+  assert.equal(DIFFICULTIES.easy.damageMult, 0.6);
+  assert.equal(DIFFICULTIES.easy.maxNightBalanced, 3);
+  assert.equal(DIFFICULTIES.easy.maxNightLite, 2);
+  assert.equal(DIFFICULTIES.normal.hungerMult, 1.0);
+  assert.equal(DIFFICULTIES.normal.damageMult, 1.0);
+  assert.equal(DIFFICULTIES.normal.maxNightBalanced, 5);
+  assert.equal(DIFFICULTIES.normal.maxNightLite, 3);
+  assert.equal(DIFFICULTIES.hard.hungerMult, 1.4);
+  assert.equal(DIFFICULTIES.hard.damageMult, 1.5);
+  assert.equal(DIFFICULTIES.hard.maxNightBalanced, 7);
+  assert.equal(DIFFICULTIES.hard.maxNightLite, 4);
+  assert.equal(normalizeDifficulty('bogus'), 'normal');
+  assert.equal(normalizeDifficulty('hard'), 'hard');
+
+  const w = new World(1337);
+  for (let cz = -2; cz <= 2; cz++) for (let cx = -2; cx <= 2; cx++) w.getChunk(cx, cz);
+  const sp = w.findSpawn();
+  const p = createPlayer(sp);
+  const em = new EntityManager();
+
+  // Deterministic RNG
+  let s = 42;
+  const rng = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+
+  // Peaceful spawns 0 night mobs even at night (daylight = 0.24)
+  em.ensureNightMobs(w, p, DIFFICULTIES.peaceful, false, 0.24, rng);
+  assert.equal(em.nightMobs.length, 0);
+
+  // Easy spawns up to 3 on Balanced, 2 on Pi Lite
+  em.ensureNightMobs(w, p, DIFFICULTIES.easy, false, 0.24, rng);
+  assert.ok(em.nightMobs.length > 0 && em.nightMobs.length <= 3);
+  em.ensureNightMobs(w, p, DIFFICULTIES.easy, true, 0.24, rng);
+  assert.ok(em.nightMobs.length <= 2);
+
+  // Normal spawns up to 5 on Balanced
+  em.ensureNightMobs(w, p, DIFFICULTIES.normal, false, 0.24, rng);
+  assert.ok(em.nightMobs.length >= 3 && em.nightMobs.length <= 5);
+
+  // Switching to Peaceful immediately despawns all night mobs and returns them for sparkles
+  const cleared = em.ensureNightMobs(w, p, DIFFICULTIES.peaceful, false, 0.24, rng);
+  assert.ok(cleared.length >= 3);
+  assert.equal(em.nightMobs.length, 0);
+
+  // Bonk a Green Slime with Iron Axe -> pops in 2 hits, drops loot + XP
+  const slime = em.spawnNightMob(p.x + 2, p.y, p.z, 'slime', rng);
+  const b1 = em.bonkNightMob(slime, p, IRON_AXE, rng);
+  assert.equal(b1.popped, false);
+  const b2 = em.bonkNightMob(slime, p, IRON_AXE, rng);
+  assert.equal(b2.popped, true);
+  assert.ok(b2.drops.length >= 1);
+  assert.equal(b2.xp, 3);
+  assert.equal(em.nightMobs.length, 0);
+
+  // Sunrise dissolves remaining night mobs
+  em.spawnNightMob(p.x + 3, p.y, p.z, 'purple_cube', rng);
+  const sunCleared = em.ensureNightMobs(w, p, DIFFICULTIES.hard, false, 0.85, rng);
+  assert.equal(sunCleared.length, 1);
+  assert.equal(em.nightMobs.length, 0);
+});
+
+ok('v3.1 XP accumulation, level-up curve (7 + level*4), and save persistence', () => {
+  assert.equal(xpToNext(0), 7);
+  assert.equal(xpToNext(1), 11);
+  assert.equal(xpToNext(2), 15);
+
+  const st = { xp: 0, level: 0 };
+  const r1 = addXp(st, 5);
+  assert.equal(r1.leveledUp, 0);
+  assert.equal(st.level, 0);
+  assert.equal(st.xp, 5);
+
+  const r2 = addXp(st, 15); // 20 total -> -7 (Lv 1, 13 left) -> -11 (Lv 2, 2 left)
+  assert.equal(r2.leveledUp, 2);
+  assert.equal(st.level, 2);
+  assert.equal(st.xp, 2);
+
+  // Persistence round-trip via World.saveTo / loadFrom
+  const store = memStorage();
+  const w1 = new World(1337);
+  assert.ok(w1.saveTo(store, { mode: 'survival', difficulty: 'hard', player: { x: 1, y: 25, z: 3, xp: st.xp, level: st.level } }));
+  const w2 = new World(1);
+  const parsed = w2.loadFrom(store);
+  assert.equal(parsed.extra.difficulty, 'hard');
+  assert.equal(parsed.extra.player.level, 2);
+  assert.equal(parsed.extra.player.xp, 2);
+});
+
+ok('v3.1 compassFacing (N/E/S/W) matches cameraForward and mouse look turns', () => {
+  assert.equal(compassFacing(0), 'N');
+  assert.equal(compassFacing(-Math.PI / 2), 'E');
+  assert.equal(compassFacing(Math.PI), 'S');
+  assert.equal(compassFacing(-Math.PI), 'S');
+  assert.equal(compassFacing(Math.PI / 2), 'W');
+
+  // Turning right from N with applyMouseLook should move toward E
+  const p = { yaw: 0, pitch: 0 };
+  for (let i = 0; i < 10; i++) applyMouseLook(p, 65, 0, 0.0024, false); // ~1.56 rad right
+  assert.equal(compassFacing(p.yaw), 'E');
 });
 
 console.log('All ' + passed + ' voxel tests passed.');

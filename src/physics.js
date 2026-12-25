@@ -27,6 +27,9 @@ export function createPlayer(spawn) {
     health: 20,
     hunger: 20,
     hurtTimer: 0,
+    invulnTimer: 0,
+    xp: 0,
+    level: 0,
   };
 }
 
@@ -253,4 +256,72 @@ export function raycastVoxel(world, ox, oy, oz, dx, dy, dz, maxDist = REACH) {
 
 export function playerIsFinite(p) {
   return [p.x, p.y, p.z, p.vx, p.vy, p.vz, p.yaw, p.pitch].every(Number.isFinite);
+}
+
+// Difficulty rules table (v3.1)
+export const DIFFICULTIES = {
+  peaceful: {
+    id: 'peaceful', label: 'Peaceful',
+    hungerMult: 0.0, damageMult: 0.5,
+    maxNightBalanced: 0, maxNightLite: 0,
+    slimeSpeed: 0, allowPurple: false, passiveRegen: true,
+  },
+  easy: {
+    id: 'easy', label: 'Easy',
+    hungerMult: 0.6, damageMult: 0.6,
+    maxNightBalanced: 3, maxNightLite: 2,
+    slimeSpeed: 2.0, allowPurple: false, passiveRegen: false,
+  },
+  normal: {
+    id: 'normal', label: 'Normal',
+    hungerMult: 1.0, damageMult: 1.0,
+    maxNightBalanced: 5, maxNightLite: 3,
+    slimeSpeed: 2.5, allowPurple: true, passiveRegen: false,
+  },
+  hard: {
+    id: 'hard', label: 'Hard',
+    hungerMult: 1.4, damageMult: 1.5,
+    maxNightBalanced: 7, maxNightLite: 4,
+    slimeSpeed: 3.1, allowPurple: true, passiveRegen: false,
+  },
+};
+
+export function normalizeDifficulty(d) {
+  return d && Object.prototype.hasOwnProperty.call(DIFFICULTIES, d) ? d : 'normal';
+}
+
+/** XP required to advance from level -> level + 1. */
+export function xpToNext(level) {
+  const lv = Number.isFinite(level) ? Math.max(0, Math.floor(level)) : 0;
+  return 7 + lv * 4;
+}
+
+/** Add XP to a player/state object ({ xp, level }) and handle multi-level-ups. */
+export function addXp(state, amount) {
+  if (!state) return { leveledUp: 0, level: 0, xp: 0, next: xpToNext(0) };
+  if (!Number.isFinite(state.level) || state.level < 0) state.level = 0;
+  if (!Number.isFinite(state.xp) || state.xp < 0) state.xp = 0;
+  const add = Number.isFinite(amount) && amount > 0 ? Math.floor(amount) : 0;
+  state.xp += add;
+  let leveledUp = 0;
+  while (state.xp >= xpToNext(state.level)) {
+    state.xp -= xpToNext(state.level);
+    state.level += 1;
+    leveledUp += 1;
+  }
+  return { leveledUp, level: state.level, xp: state.xp, next: xpToNext(state.level) };
+}
+
+/**
+ * Cardinal compass facing ('N', 'E', 'S', 'W') matching cameraForward(yaw, 0):
+ * yaw = 0 -> forward (0, 0, -1) -> 'N'
+ * yaw = -PI/2 -> forward (+1, 0, 0) -> 'E'
+ * yaw = PI -> forward (0, 0, +1) -> 'S'
+ * yaw = +PI/2 -> forward (-1, 0, 0) -> 'W'
+ */
+export function compassFacing(yaw) {
+  const fx = -Math.sin(yaw);
+  const fz = -Math.cos(yaw);
+  if (Math.abs(fz) >= Math.abs(fx)) return fz <= 0 ? 'N' : 'S';
+  return fx >= 0 ? 'E' : 'W';
 }

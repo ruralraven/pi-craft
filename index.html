@@ -32,8 +32,10 @@
   <div id="hud-bottom">
     <div id="status-bars">
       <div id="hearts" class="stat-row" aria-label="Health"></div>
+      <div id="xp-level" aria-label="Experience Level"></div>
       <div id="hunger" class="stat-row" aria-label="Hunger"></div>
     </div>
+    <div id="xp-bar" aria-label="Experience Bar"><div id="xp-fill"></div></div>
     <div id="hotbar" aria-label="Hotbar"></div>
   </div>
 
@@ -63,6 +65,12 @@
         <button class="mini m on" type="button" data-mode="survival">Survival (Gather &amp; Craft)</button>
         <button class="mini m" type="button" data-mode="creative">Creative (Free Build)</button>
       </div>
+      <div class="diff-row" role="group" aria-label="Difficulty">
+        <button class="mini d" type="button" data-diff="peaceful">Peaceful</button>
+        <button class="mini d" type="button" data-diff="easy">Easy</button>
+        <button class="mini d on" type="button" data-diff="normal">Normal</button>
+        <button class="mini d" type="button" data-diff="hard">Hard</button>
+      </div>
       <button id="play-btn" class="big" type="button">PLAY</button>
       <div class="quality-row" role="group" aria-label="Quality">
         <button class="mini q" type="button" data-quality="lite">Pi Lite</button>
@@ -87,6 +95,12 @@
       <div class="mode-row" role="group" aria-label="Game Mode">
         <button class="mini m" type="button" data-mode="survival">Survival</button>
         <button class="mini m" type="button" data-mode="creative">Creative</button>
+      </div>
+      <div class="diff-row" role="group" aria-label="Difficulty">
+        <button class="mini d" type="button" data-diff="peaceful">Peaceful</button>
+        <button class="mini d" type="button" data-diff="easy">Easy</button>
+        <button class="mini d on" type="button" data-diff="normal">Normal</button>
+        <button class="mini d" type="button" data-diff="hard">Hard</button>
       </div>
       <div class="quality-row" role="group" aria-label="Quality">
         <button class="mini q" type="button" data-quality="lite">Pi Lite</button>

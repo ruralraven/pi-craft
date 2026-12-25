@@ -6,7 +6,7 @@ import {
   WOOD_PICKAXE, STONE_PICKAXE, IRON_PICKAXE, DIAMOND_PICKAXE,
   WOOD_AXE, STONE_AXE, IRON_AXE, DIAMOND_AXE,
   WOOD_SHOVEL, STONE_SHOVEL, IRON_SHOVEL, DIAMOND_SHOVEL,
-  DEFAULT_CREATIVE_HOTBAR, isLog, isValidAnyId, maxStack,
+  DEFAULT_CREATIVE_HOTBAR, isLog, isValidAnyId, maxStack, getToolMaxDurability, isTool,
 } from './blocks.js';
 
 export const INV_SIZE = 36; // 0..8 hotbar, 9..35 backpack
@@ -22,13 +22,45 @@ export function createInventory(mode = 'survival') {
   return slots;
 }
 
+export function createToolSlot(id, durability) {
+  const maxD = getToolMaxDurability(id);
+  if (maxD > 0) {
+    const d = Number.isInteger(durability) ? Math.max(1, Math.min(maxD, durability)) : maxD;
+    return { id, count: 1, durability: d };
+  }
+  return { id, count: 1 };
+}
+
+export function damageToolSlot(inv, idx, amount = 1, mode = 'survival') {
+  if (mode === 'creative' || idx < 0 || idx >= inv.length) {
+    return { damaged: false, broke: false, remaining: 0, max: 0, id: 0 };
+  }
+  const s = inv[idx];
+  if (!s || !isTool(s.id)) {
+    return { damaged: false, broke: false, remaining: 0, max: 0, id: 0 };
+  }
+  const maxD = getToolMaxDurability(s.id);
+  const cur = Number.isInteger(s.durability) ? s.durability : maxD;
+  const next = cur - Math.max(1, Math.floor(amount));
+  if (next <= 0) {
+    inv[idx] = null;
+    return { damaged: true, broke: true, remaining: 0, max: maxD, id: s.id };
+  }
+  s.durability = next;
+  return { damaged: true, broke: false, remaining: next, max: maxD, id: s.id };
+}
+
 export function sanitizeInventory(raw, mode = 'survival') {
   const slots = new Array(INV_SIZE).fill(null);
   if (!Array.isArray(raw)) return createInventory(mode);
   for (let i = 0; i < INV_SIZE && i < raw.length; i++) {
     const s = raw[i];
     if (s && isValidAnyId(s.id) && Number.isInteger(s.count) && s.count > 0) {
-      slots[i] = { id: s.id, count: Math.min(maxStack(s.id), s.count) };
+      if (isTool(s.id)) {
+        slots[i] = createToolSlot(s.id, s.durability);
+      } else {
+        slots[i] = { id: s.id, count: Math.min(maxStack(s.id), s.count) };
+      }
     }
   }
   return slots;
@@ -67,7 +99,7 @@ export function addItem(inv, id, count = 1) {
   for (let i = 0; i < inv.length && left > 0; i++) {
     if (!inv[i]) {
       const add = Math.min(lim, left);
-      inv[i] = { id, count: add };
+      inv[i] = isTool(id) ? createToolSlot(id) : { id, count: add };
       left -= add;
     }
   }

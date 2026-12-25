@@ -1,15 +1,18 @@
-// Pi Craft v3.0 main loop: Survival & Creative, gathering, crafting, furnace, mobs, hand, audio.
+// Pi Craft v3.1 main loop: Survival & Creative, tool durability, 4 difficulties, night slimes, XP bar, crafting, furnace, mobs, hand, audio.
 import {
-  AIR, WATER, BLOCKS, CREATIVE_CATALOG, ITEM_APPLE,
-  isBlock, isSolid, itemName, itemColor, isLog,
+  AIR, WATER, GRASS, DIRT, SAND, SNOW_GRASS,
+  COAL_ORE, IRON_ORE, GOLD_ORE, DIAMOND_ORE, CRAFTING_TABLE, FURNACE,
+  BLOCKS, CREATIVE_CATALOG, ITEM_APPLE,
+  isBlock, isSolid, itemName, itemColor, isLog, isTool, getToolMaxDurability,
   getBreakTime, canHarvest, harvestHint, getBlockDrops, TORCH } from './blocks.js';
 import { World, randomSeed, normalizeSeed, SAVE_KEY } from './world.js';
 import { buildChunkMesh } from './mesher.js';
 import {
   createPlayer, stepPlayer, raycastVoxel, blockIntersectsPlayer,
-  playerIsFinite, boxCollides, computeFallDamage, EYE_HEIGHT, REACH, applyMouseLook, cameraForward, contactShadowY } from './physics.js';
+  playerIsFinite, boxCollides, computeFallDamage, EYE_HEIGHT, REACH, applyMouseLook, cameraForward, contactShadowY,
+  DIFFICULTIES, normalizeDifficulty, xpToNext, addXp, compassFacing } from './physics.js';
 import {
-  createInventory, sanitizeInventory, addItem, consumeSlot, swapSlots,
+  createInventory, sanitizeInventory, addItem, consumeSlot, swapSlots, damageToolSlot, createToolSlot,
   RECIPES, SMELT_RECIPES, ANY_LOG, canCraft, quickCraft, matchGrid,
   canSmelt, smeltItem,
 } from './inventory.js';
@@ -44,6 +47,7 @@ renderer.setAtlas(atlas);
 
 const settings = loadSettings();
 let mode = 'survival'; // Survival is the default!
+let difficulty = normalizeDifficulty(settings.difficulty);
 let world = new World(1337);
 let player = createPlayer({ x: 0.5, y: 40, z: 0.5 });
 let spawn = { x: 0.5, y: 40, z: 0.5 };
@@ -73,6 +77,8 @@ let elapsed = 0;
 let saveTimer = 0, lastStepDist = 0, labelTimer = 0;
 let pointerLocked = false, dragging = false, dragMoved = 0, lastMouseX = null, lastMouseY = null, cursorInCanvas = false, cursorNormX = 0.5, mouseDownButton = -1;
 let torchFxAccum = 0;
+let dustAccum = 0;
+let nightMobCheckAccum = 0;
 let breakHeld = false, placeHeld = false, actionCooldown = 0;
 let lastSpaceTap = -10;
 
@@ -104,7 +110,7 @@ function loadSettings() {
 }
 function saveSettings() {
   try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ quality, dayMode, showFps, mouseSens, invertY, muted: sound.muted, musicOn: sound.musicOn }));
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ quality, difficulty, dayMode, showFps, mouseSens, invertY, muted: sound.muted, musicOn: sound.musicOn }));
   } catch { /* ignore */ }
 }
 if (settings.muted) sound.setMuted(true);
@@ -121,8 +127,11 @@ const FOOD_EMPTY = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'
 
 function renderStatusBars() {
   const bar = $('status-bars');
-  bar.hidden = mode !== 'survival';
-  if (mode !== 'survival') return;
+  const xpBar = $('xp-bar');
+  const isSurv = mode === 'survival';
+  bar.hidden = !isSurv;
+  if (xpBar) xpBar.hidden = !isSurv;
+  if (!isSurv) return;
   const hEl = $('hearts');
   const fEl = $('hunger');
   hEl.innerHTML = '';
@@ -142,6 +151,37 @@ function renderStatusBars() {
     fi.src = fv >= 2 ? FOOD_FULL : fv === 1 ? FOOD_HALF : FOOD_EMPTY;
     fEl.appendChild(fi);
   }
+  const lvEl = $('xp-level');
+  const fillEl = $('xp-fill');
+  const lv = player.level || 0;
+  const need = xpToNext(lv);
+  const pct = Math.max(0, Math.min(100, ((player.xp || 0) / need) * 100));
+  if (lvEl) lvEl.textContent = lv > 0 ? String(lv) : '';
+  if (fillEl) fillEl.style.width = pct.toFixed(1) + '%';
+}
+
+function awardXp(amount) {
+  if (mode !== 'survival' || !(amount > 0)) return;
+  const res = addXp(player, amount);
+  renderStatusBars();
+  if (res.leveledUp > 0) {
+    sound.levelUp();
+    toast('Level Up! Level ' + res.level);
+  }
+}
+
+function oreXpAmount(blockId) {
+  if (blockId === COAL_ORE) return 2;
+  if (blockId === IRON_ORE) return 3;
+  if (blockId === GOLD_ORE) return 4;
+  if (blockId === DIAMOND_ORE) return 7;
+  return 0;
+}
+
+function craftXpAmount(outId) {
+  if (isTool(outId)) return 3;
+  if (outId === CRAFTING_TABLE || outId === FURNACE) return 2;
+  return 0;
 }
 
 // ---------- World setup & migration ----------
@@ -169,6 +209,8 @@ function loadOrCreateWorld() {
     player.flying = mode === 'creative' && !!pp.flying;
     if (Number.isFinite(pp.health)) player.health = Math.max(1, Math.min(20, Math.round(pp.health)));
     if (Number.isFinite(pp.hunger)) player.hunger = Math.max(0, Math.min(20, Math.round(pp.hunger)));
+    if (Number.isFinite(pp.xp) && pp.xp >= 0) player.xp = Math.floor(pp.xp);
+    if (Number.isFinite(pp.level) && pp.level >= 0) player.level = Math.floor(pp.level);
     if (boxCollides(world, player) || player.y < 1 || player.y > 80) {
       player.x = spawn.x; player.y = spawn.y; player.z = spawn.z;
     }
@@ -176,6 +218,7 @@ function loadOrCreateWorld() {
     faceInterestingDirection();
   }
   if (parsed && parsed.extra && Number.isFinite(parsed.extra.time)) timeOfDay = parsed.extra.time;
+  if (parsed && parsed.extra && parsed.extra.difficulty) difficulty = normalizeDifficulty(parsed.extra.difficulty);
   renderer.clearChunks();
   meshed.clear();
   entities.clear();
@@ -208,11 +251,13 @@ function saveWorld() {
   returnCraftGridToInv();
   world.saveTo(localStorage, {
     mode,
+    difficulty,
     inv,
     player: {
       x: player.x, y: player.y, z: player.z,
       yaw: player.yaw, pitch: player.pitch,
       flying: player.flying, health: player.health, hunger: player.hunger,
+      xp: player.xp, level: player.level,
     },
     time: timeOfDay,
   });
@@ -390,6 +435,48 @@ function spawnTorchParticles() {
   if (particles.length > 240) particles.splice(0, particles.length - 240);
 }
 
+function spawnSparkles(x, y, z, col = [0.45, 0.96, 0.35], count = 12) {
+  for (let i = 0; i < count; i++) {
+    const shade = 0.8 + Math.random() * 0.35;
+    particles.push({
+      x: x + (Math.random() - 0.5) * 0.8,
+      y: y + 0.35 + Math.random() * 0.65,
+      z: z + (Math.random() - 0.5) * 0.8,
+      vx: (Math.random() - 0.5) * 3.4,
+      vy: 1.8 + Math.random() * 2.4,
+      vz: (Math.random() - 0.5) * 3.4,
+      r: Math.min(1, col[0] * shade),
+      g: Math.min(1, col[1] * shade),
+      b: Math.min(1, col[2] * shade),
+      grav: 9,
+      life: 0.4 + Math.random() * 0.35,
+    });
+  }
+  if (particles.length > 260) particles.splice(0, particles.length - 260);
+}
+
+function spawnDustPuffs(x, y, z, blockId, count = 4) {
+  if (quality === 'lite') return;
+  if (blockId !== GRASS && blockId !== DIRT && blockId !== SAND && blockId !== SNOW_GRASS) return;
+  const base = blockId === SAND ? [0.88, 0.82, 0.62] : blockId === SNOW_GRASS ? [0.92, 0.95, 0.98] : [0.64, 0.56, 0.44];
+  for (let i = 0; i < count; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const sp = 0.4 + Math.random() * 1.1;
+    particles.push({
+      x: x + (Math.random() - 0.5) * 0.45,
+      y: y + 0.08 + Math.random() * 0.08,
+      z: z + (Math.random() - 0.5) * 0.45,
+      vx: Math.cos(ang) * sp,
+      vy: 0.7 + Math.random() * 0.8,
+      vz: Math.sin(ang) * sp,
+      r: base[0], g: base[1], b: base[2],
+      grav: 4.5,
+      life: 0.25 + Math.random() * 0.22,
+    });
+  }
+  if (particles.length > 260) particles.splice(0, particles.length - 260);
+}
+
 function spawnHeartParticles(x, y, z) {
   for (let i = 0; i < 7; i++) {
     particles.push({
@@ -433,9 +520,19 @@ function finishBreak(x, y, z, id, nx = 0, ny = 1, nz = 0) {
       if (canHarvest(id, held)) {
         const drops = getBlockDrops(id, held);
         for (const d of drops) entities.spawnDrop(x, y, z, d.id, d.count);
+        const oxp = oreXpAmount(id);
+        if (oxp > 0) awardXp(oxp);
       } else {
         const hint = harvestHint(id);
         if (hint) toast(hint);
+      }
+      if (isTool(held)) {
+        const durRes = damageToolSlot(inv, slot, 1, mode);
+        if (durRes.broke) {
+          sound.toolBreak();
+          toast('Your ' + itemName(durRes.id) + ' broke!');
+        }
+        if (durRes.damaged) refreshHotbar();
       }
     }
     scheduleSave();
@@ -447,6 +544,22 @@ function finishBreak(x, y, z, id, nx = 0, ny = 1, nz = 0) {
 
 function tryInstantBreakOrBoop() {
   const e = eyePos(), f = forwardVec();
+  const nightMob = entities.raycastNightMob(e[0], e[1], e[2], f[0], f[1], f[2], 4.6);
+  if (nightMob && (!target || Math.hypot(nightMob.x - e[0], nightMob.y - e[1], nightMob.z - e[2]) < target.dist)) {
+    const res = entities.bonkNightMob(nightMob, player, heldItemId());
+    if (res) {
+      sound.slimeBonk(res.popped);
+      triggerSwing();
+      const col = res.type === 'purple_cube' ? [0.76, 0.42, 1.0] : [0.4, 0.96, 0.32];
+      spawnSparkles(res.x, res.y, res.z, col, res.popped ? 18 : 8);
+      if (res.popped) {
+        for (const d of res.drops) entities.spawnDrop(Math.floor(res.x), Math.floor(res.y), Math.floor(res.z), d.id, d.count);
+        awardXp(res.xp);
+        scheduleSave();
+      }
+      return true;
+    }
+  }
   const mob = entities.raycastMob(e[0], e[1], e[2], f[0], f[1], f[2], 4.5);
   if (mob && (!target || Math.hypot(mob.x - e[0], mob.y - e[1], mob.z - e[2]) < target.dist)) {
     entities.boopMob(mob, player);
@@ -638,6 +751,32 @@ function buildHotbar() {
   refreshHotbar();
 }
 
+function formatSlotLabel(s) {
+  if (!s) return '';
+  if (isTool(s.id)) {
+    const maxD = getToolMaxDurability(s.id);
+    const cur = Number.isInteger(s.durability) ? s.durability : maxD;
+    return itemName(s.id) + ' (' + cur + '/' + maxD + ')';
+  }
+  return itemName(s.id);
+}
+
+function appendDurabilityBar(el, s) {
+  if (!s || !isTool(s.id)) return;
+  const maxD = getToolMaxDurability(s.id);
+  const cur = Number.isInteger(s.durability) ? s.durability : maxD;
+  if (cur >= maxD) return;
+  const ratio = Math.max(0, Math.min(1, cur / maxD));
+  const bar = document.createElement('div');
+  bar.className = 'dur-bar';
+  const fill = document.createElement('div');
+  fill.className = 'dur-fill';
+  fill.style.width = Math.max(6, Math.round(ratio * 100)) + '%';
+  fill.style.background = ratio > 0.5 ? '#4ee03b' : ratio > 0.2 ? '#f0cf2b' : '#e8382c';
+  bar.appendChild(fill);
+  el.appendChild(bar);
+}
+
 function refreshHotbar() {
   for (let i = 0; i < 9; i++) {
     const el = slotEls[i];
@@ -648,6 +787,7 @@ function refreshHotbar() {
     el.appendChild(num);
     const s = inv[i];
     if (s) {
+      el.title = formatSlotLabel(s);
       el.appendChild(makeIcon(s.id, 64));
       if (mode === 'survival' && s.count > 1) {
         const cnt = document.createElement('span');
@@ -655,6 +795,9 @@ function refreshHotbar() {
         cnt.textContent = String(s.count);
         el.appendChild(cnt);
       }
+      appendDurabilityBar(el, s);
+    } else {
+      el.title = '';
     }
     el.classList.toggle('active', i === slot);
   }
@@ -663,11 +806,11 @@ function refreshHotbar() {
 
 function showBlockLabel() {
   const label = $('block-label');
-  const id = heldItemId();
-  if (id) {
-    label.textContent = itemName(id);
+  const s = inv[slot];
+  if (s && s.id) {
+    label.textContent = formatSlotLabel(s);
     label.classList.add('show');
-    labelTimer = 1.8;
+    labelTimer = 2.0;
   } else {
     label.classList.remove('show');
   }
@@ -765,6 +908,8 @@ function renderInventoryUI() {
       outBtn.onclick = () => {
         addItem(inv, matched.out.id, matched.out.count);
         craftGrid.fill(0);
+        const cxp = craftXpAmount(matched.out.id);
+        if (cxp > 0) awardXp(cxp);
         sound.craft();
         scheduleSave();
         refreshHotbar();
@@ -798,6 +943,8 @@ function renderInventoryUI() {
       card.appendChild(info);
       card.addEventListener('click', () => {
         if (quickCraft(inv, rec, isTable)) {
+          const cxp = craftXpAmount(rec.out.id);
+          if (cxp > 0) awardXp(cxp);
           sound.craft();
           scheduleSave();
           refreshHotbar();
@@ -829,6 +976,7 @@ function renderInventoryUI() {
       card.appendChild(info);
       card.addEventListener('click', () => {
         if (smeltItem(inv, sm)) {
+          awardXp(3);
           sound.craft();
           scheduleSave();
           refreshHotbar();
@@ -848,7 +996,7 @@ function renderInventoryUI() {
       btn.className = 'inv-slot' + (selectedInvSlot === i ? ' sel' : '');
       const s = inv[i];
       if (s) {
-        btn.title = itemName(s.id) + ' (' + s.count + ')';
+        btn.title = isTool(s.id) ? formatSlotLabel(s) : itemName(s.id) + ' (' + s.count + ')';
         btn.appendChild(makeIcon(s.id, 48));
         if (s.count > 1) {
           const cnt = document.createElement('span');
@@ -856,6 +1004,7 @@ function renderInventoryUI() {
           cnt.textContent = String(s.count);
           btn.appendChild(cnt);
         }
+        appendDurabilityBar(btn, s);
       }
       btn.addEventListener('click', () => {
         if (selectedInvSlot < 0) {
@@ -891,7 +1040,7 @@ function buildPicker() {
     name.textContent = itemName(id);
     b.appendChild(name);
     b.addEventListener('click', () => {
-      inv[pickerTargetSlot] = { id, count: 64 };
+      inv[pickerTargetSlot] = isTool(id) ? createToolSlot(id) : { id, count: 64 };
       refreshHotbar();
       scheduleSave();
       sound.tick();
@@ -953,6 +1102,26 @@ function updateModeButtons() {
   $('inv-btn').textContent = mode === 'creative' ? 'Blocks' : 'Craft';
 }
 
+function updateDifficultyButtons() {
+  document.querySelectorAll('[data-diff]').forEach((b) => b.classList.toggle('on', b.dataset.diff === difficulty));
+}
+
+function setDifficulty(d) {
+  const next = normalizeDifficulty(d);
+  difficulty = next;
+  updateDifficultyButtons();
+  if (difficulty === 'peaceful') {
+    const removed = entities.clearNightMobs();
+    for (const rm of removed) {
+      spawnSparkles(rm.x, rm.y, rm.z, rm.type === 'purple_cube' ? [0.76, 0.42, 1.0] : [0.4, 0.96, 0.32], 10);
+    }
+  }
+  saveSettings();
+  if (started) saveWorld();
+  sound.tick();
+  toast('Difficulty: ' + DIFFICULTIES[difficulty].label);
+}
+
 function updateQualityButtons() {
   document.querySelectorAll('[data-quality]').forEach((b) => b.classList.toggle('on', b.dataset.quality === quality));
   $('quality-btn').textContent = 'Quality: ' + QUALITY[quality].label;
@@ -979,6 +1148,7 @@ function updatePauseButtons() {
   if ($('sens-val')) $('sens-val').textContent = mouseSens.toFixed(1) + '×';
   if ($('invert-y-btn')) $('invert-y-btn').textContent = 'Invert Y: ' + (invertY ? 'On' : 'Off');
   updateModeButtons();
+  updateDifficultyButtons();
   updateQualityButtons();
   updateDayButtons();
 }
@@ -1297,6 +1467,7 @@ if ($('invert-y-btn')) {
 
 document.querySelectorAll('[data-quality]').forEach((b) => b.addEventListener('click', () => setQuality(b.dataset.quality)));
 document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+document.querySelectorAll('[data-diff]').forEach((b) => b.addEventListener('click', () => setDifficulty(b.dataset.diff)));
 
 window.addEventListener('beforeunload', () => { if (started) saveWorld(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && started) saveWorld(); });
@@ -1343,7 +1514,7 @@ function frame(now) {
     fps = fpsFrames / fpsAccum;
     fpsAccum = 0; fpsFrames = 0;
     if (showFps) {
-      $('fps').textContent = Math.floor(player.x) + ', ' + Math.floor(player.y) + ', ' + Math.floor(player.z) + ' • ' + Math.round(fps) + ' FPS';
+      $('fps').textContent = Math.floor(player.x) + ', ' + Math.floor(player.y) + ', ' + Math.floor(player.z) + ' • ' + compassFacing(player.yaw) + ' • ' + Math.round(fps) + ' FPS';
     }
   }
 
@@ -1363,30 +1534,49 @@ function frame(now) {
     const ev = stepPlayer(world, player, input, dt);
     if (ev.splashed) sound.splash();
     if (ev.jumped) sound.step('grass');
+    const belowBlock = world.getBlock(Math.floor(player.x), Math.floor(player.y - 0.1), Math.floor(player.z));
+    if (ev.landed && ev.fallDistance > 0.6) {
+      spawnDustPuffs(player.x, player.y, player.z, belowBlock, 6);
+    }
+    if (input.sprint && ev.moved > 0.01 && player.onGround && !player.flying) {
+      dustAccum += dt;
+      if (dustAccum >= 0.14) {
+        dustAccum = 0;
+        spawnDustPuffs(player.x, player.y, player.z, belowBlock, 2);
+      }
+    }
     if (player.walked - lastStepDist > 2.3) {
       lastStepDist = player.walked;
-      const below = world.getBlock(Math.floor(player.x), Math.floor(player.y - 0.1), Math.floor(player.z));
-      sound.step(BLOCKS[below] ? BLOCKS[below].sound : 'grass');
+      sound.step(BLOCKS[belowBlock] ? BLOCKS[belowBlock].sound : 'grass');
     }
 
-    // Survival fall damage, hunger drain, and natural regeneration
+    const dCfg = DIFFICULTIES[difficulty] || DIFFICULTIES.normal;
+
+    // Survival fall damage, difficulty-scaled hunger drain, and natural regeneration
     if (mode === 'survival') {
       if (ev.landed && ev.fallDistance > 3.5) {
-        const dmg = computeFallDamage(ev.fallDistance);
+        const rawDmg = computeFallDamage(ev.fallDistance);
+        const dmg = rawDmg > 0 ? Math.max(1, Math.round(rawDmg * dCfg.damageMult)) : 0;
         if (dmg > 0) hurtPlayer(dmg);
       }
-      if (input.sprint && ev.moved > 0.01) hungerAccum += dt * 0.45;
-      if (ev.jumped) hungerAccum += 0.15;
-      if (hungerAccum >= 18) {
-        hungerAccum = 0;
-        if (player.hunger > 0) {
-          player.hunger--;
-          renderStatusBars();
+      if (dCfg.hungerMult > 0) {
+        if (input.sprint && ev.moved > 0.01) hungerAccum += dt * 0.45 * dCfg.hungerMult;
+        if (ev.jumped) hungerAccum += 0.15 * dCfg.hungerMult;
+        if (hungerAccum >= 18) {
+          hungerAccum = 0;
+          if (player.hunger > 0) {
+            player.hunger--;
+            renderStatusBars();
+          }
         }
+      } else {
+        hungerAccum = 0;
       }
-      if (player.hunger >= 18 && player.health < 20) {
+      const canRegen = (dCfg.passiveRegen || player.hunger >= 18) && player.health < 20;
+      if (canRegen) {
         regenAccum += dt;
-        if (regenAccum >= 4.0) {
+        const interval = dCfg.passiveRegen ? 2.5 : 4.0;
+        if (regenAccum >= interval) {
           regenAccum = 0;
           player.health = Math.min(20, player.health + 1);
           renderStatusBars();
@@ -1394,7 +1584,7 @@ function frame(now) {
       } else {
         regenAccum = 0;
       }
-      if (player.hunger === 0 && player.health > 2) {
+      if (dCfg.hungerMult > 0 && player.hunger === 0 && player.health > 2) {
         starveAccum += dt;
         if (starveAccum >= 5.0) {
           starveAccum = 0;
@@ -1406,6 +1596,7 @@ function frame(now) {
     }
 
     if (player.hurtTimer > 0) player.hurtTimer = Math.max(0, player.hurtTimer - dt);
+    if (player.invulnTimer > 0) player.invulnTimer = Math.max(0, player.invulnTimer - dt);
     if (ev.fellOut || !playerIsFinite(player)) respawnPlayer();
 
     // View bob & sprint FOV
@@ -1447,6 +1638,26 @@ function frame(now) {
     if (mobCheckAccum > 4) {
       mobCheckAccum = 0;
       entities.ensureMobs(world, player, QUALITY[quality].mobs);
+    }
+
+    // Kid-safe night slimes & purple cubes (Easy / Normal / Hard)
+    const curSky = skyState();
+    const nightHit = entities.updateNightMobs(world, player, dCfg, dt, mode);
+    if (nightHit) {
+      player.vx = nightHit.knockX;
+      player.vz = nightHit.knockZ;
+      player.vy = 4.2;
+      player.onGround = false;
+      player.invulnTimer = 0.85;
+      hurtPlayer(nightHit.damage);
+    }
+    nightMobCheckAccum += dt;
+    if (nightMobCheckAccum > 1.8) {
+      nightMobCheckAccum = 0;
+      const dissolved = entities.ensureNightMobs(world, player, dCfg, quality === 'lite', curSky.daylight);
+      for (const rm of dissolved) {
+        spawnSparkles(rm.x, rm.y, rm.z, rm.type === 'purple_cube' ? [0.76, 0.42, 1.0] : [0.4, 0.96, 0.32], 10);
+      }
     }
 
     if (dayMode === 'cycle') timeOfDay = (timeOfDay + dt / DAY_LENGTH) % 1;
@@ -1501,6 +1712,7 @@ function frame(now) {
     target: active ? target : null,
     crackStage: active ? crackStage : -1,
     mobs: entities.mobs.map((m) => (m.shadowY = contactShadowY(world, m.x, m.y, m.z), m)),
+    nightMobs: entities.nightMobs.map((m) => (m.shadowY = contactShadowY(world, m.x, m.y, m.z), m)),
     drops: entities.drops.map((d) => (d.shadowY = contactShadowY(world, d.x, d.y, d.z), d)),
     particles,
     underwater: player.headInWater,
@@ -1518,6 +1730,7 @@ buildHotbar();
 buildPicker();
 setupTouchButtons();
 updateModeButtons();
+updateDifficultyButtons();
 updateQualityButtons();
 updateDayButtons();
 renderStatusBars();
@@ -1536,12 +1749,23 @@ window.__piCraft = {
   get inv() { return inv; },
   get entities() { return entities; },
   get mode() { return mode; },
+  get difficulty() { return difficulty; },
   get mouseSens() { return mouseSens; },
   get invertY() { return invertY; },
   forward() { return forwardVec(); },
   start: startGame,
   setMode,
+  setDifficulty,
   setQuality,
+  awardXp,
+  compassFacing: () => compassFacing(player.yaw),
+  spawnNightMob(x, y, z, type = 'slime') { return entities.spawnNightMob(x, y, z, type); },
+  damageHeldTool(amount = 1) {
+    const res = damageToolSlot(inv, slot, amount, mode);
+    if (res.broke) { sound.toolBreak(); toast('Your ' + itemName(res.id) + ' broke!'); }
+    refreshHotbar();
+    return res;
+  },
   setDayMode(m) { dayMode = m; updateDayButtons(); },
   setLook(yaw, pitch) { player.yaw = yaw; player.pitch = pitch; updateTarget(); },
   teleport(x, y, z) { player.x = x; player.y = y; player.z = z; player.fallStart = y; },
@@ -1567,9 +1791,10 @@ window.__piCraft = {
   stats() {
     return {
       fps, meshed: meshed.size, deltas: world.deltas.size,
-      quality, dayMode, mode, flying: player.flying,
-      health: player.health, hunger: player.hunger,
-      slot, held: heldItemId(), drops: entities.drops.length, mobs: entities.mobs.length,
+      quality, difficulty, dayMode, mode, flying: player.flying,
+      health: player.health, hunger: player.hunger, xp: player.xp, level: player.level,
+      facing: compassFacing(player.yaw),
+      slot, held: heldItemId(), drops: entities.drops.length, mobs: entities.mobs.length, nightMobs: entities.nightMobs.length,
       seed: world.seed,
     };
   },

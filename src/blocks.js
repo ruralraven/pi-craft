@@ -1,4 +1,4 @@
-// Block, item, and tool registry for Pi Craft v3.0. Pure data + helpers (Node-testable).
+// Block, item, and tool registry for Pi Craft v3.1. Pure data + helpers (Node-testable).
 
 export const AIR = 0;
 export const GRASS = 1;
@@ -150,18 +150,18 @@ export const ITEMS = {
   [ITEM_GOLD_INGOT]: { id: ITEM_GOLD_INGOT, name: 'Gold Ingot', stack: 64, color: [0.96, 0.82, 0.24] },
   [ITEM_DIAMOND]: { id: ITEM_DIAMOND, name: 'Diamond', stack: 64, color: [0.32, 0.9, 0.92] },
   [ITEM_APPLE]: { id: ITEM_APPLE, name: 'Apple', stack: 64, food: 4, color: [0.86, 0.18, 0.16] },
-  [WOOD_PICKAXE]: { id: WOOD_PICKAXE, name: 'Wooden Pickaxe', stack: 1, tool: 'pickaxe', tier: 1, speed: 3.0, color: [0.64, 0.48, 0.26] },
-  [STONE_PICKAXE]: { id: STONE_PICKAXE, name: 'Stone Pickaxe', stack: 1, tool: 'pickaxe', tier: 2, speed: 5.0, color: [0.58, 0.58, 0.58] },
-  [IRON_PICKAXE]: { id: IRON_PICKAXE, name: 'Iron Pickaxe', stack: 1, tool: 'pickaxe', tier: 3, speed: 7.5, color: [0.85, 0.87, 0.9] },
-  [DIAMOND_PICKAXE]: { id: DIAMOND_PICKAXE, name: 'Diamond Pickaxe', stack: 1, tool: 'pickaxe', tier: 4, speed: 10.5, color: [0.32, 0.9, 0.92] },
-  [WOOD_AXE]: { id: WOOD_AXE, name: 'Wooden Axe', stack: 1, tool: 'axe', tier: 1, speed: 2.6, color: [0.64, 0.48, 0.26] },
-  [STONE_AXE]: { id: STONE_AXE, name: 'Stone Axe', stack: 1, tool: 'axe', tier: 2, speed: 4.2, color: [0.58, 0.58, 0.58] },
-  [IRON_AXE]: { id: IRON_AXE, name: 'Iron Axe', stack: 1, tool: 'axe', tier: 3, speed: 6.2, color: [0.85, 0.87, 0.9] },
-  [DIAMOND_AXE]: { id: DIAMOND_AXE, name: 'Diamond Axe', stack: 1, tool: 'axe', tier: 4, speed: 8.5, color: [0.32, 0.9, 0.92] },
-  [WOOD_SHOVEL]: { id: WOOD_SHOVEL, name: 'Wooden Shovel', stack: 1, tool: 'shovel', tier: 1, speed: 2.6, color: [0.64, 0.48, 0.26] },
-  [STONE_SHOVEL]: { id: STONE_SHOVEL, name: 'Stone Shovel', stack: 1, tool: 'shovel', tier: 2, speed: 4.2, color: [0.58, 0.58, 0.58] },
-  [IRON_SHOVEL]: { id: IRON_SHOVEL, name: 'Iron Shovel', stack: 1, tool: 'shovel', tier: 3, speed: 6.2, color: [0.85, 0.87, 0.9] },
-  [DIAMOND_SHOVEL]: { id: DIAMOND_SHOVEL, name: 'Diamond Shovel', stack: 1, tool: 'shovel', tier: 4, speed: 8.5, color: [0.32, 0.9, 0.92] },
+  [WOOD_PICKAXE]: { id: WOOD_PICKAXE, name: 'Wooden Pickaxe', stack: 1, tool: 'pickaxe', tier: 1, speed: 3.0, maxDurability: 59, color: [0.64, 0.48, 0.26] },
+  [STONE_PICKAXE]: { id: STONE_PICKAXE, name: 'Stone Pickaxe', stack: 1, tool: 'pickaxe', tier: 2, speed: 5.0, maxDurability: 131, color: [0.58, 0.58, 0.58] },
+  [IRON_PICKAXE]: { id: IRON_PICKAXE, name: 'Iron Pickaxe', stack: 1, tool: 'pickaxe', tier: 3, speed: 7.5, maxDurability: 250, color: [0.85, 0.87, 0.9] },
+  [DIAMOND_PICKAXE]: { id: DIAMOND_PICKAXE, name: 'Diamond Pickaxe', stack: 1, tool: 'pickaxe', tier: 4, speed: 10.5, maxDurability: 1561, color: [0.32, 0.9, 0.92] },
+  [WOOD_AXE]: { id: WOOD_AXE, name: 'Wooden Axe', stack: 1, tool: 'axe', tier: 1, speed: 2.6, maxDurability: 59, color: [0.64, 0.48, 0.26] },
+  [STONE_AXE]: { id: STONE_AXE, name: 'Stone Axe', stack: 1, tool: 'axe', tier: 2, speed: 4.2, maxDurability: 131, color: [0.58, 0.58, 0.58] },
+  [IRON_AXE]: { id: IRON_AXE, name: 'Iron Axe', stack: 1, tool: 'axe', tier: 3, speed: 6.2, maxDurability: 250, color: [0.85, 0.87, 0.9] },
+  [DIAMOND_AXE]: { id: DIAMOND_AXE, name: 'Diamond Axe', stack: 1, tool: 'axe', tier: 4, speed: 8.5, maxDurability: 1561, color: [0.32, 0.9, 0.92] },
+  [WOOD_SHOVEL]: { id: WOOD_SHOVEL, name: 'Wooden Shovel', stack: 1, tool: 'shovel', tier: 1, speed: 2.6, maxDurability: 59, color: [0.64, 0.48, 0.26] },
+  [STONE_SHOVEL]: { id: STONE_SHOVEL, name: 'Stone Shovel', stack: 1, tool: 'shovel', tier: 2, speed: 4.2, maxDurability: 131, color: [0.58, 0.58, 0.58] },
+  [IRON_SHOVEL]: { id: IRON_SHOVEL, name: 'Iron Shovel', stack: 1, tool: 'shovel', tier: 3, speed: 6.2, maxDurability: 250, color: [0.85, 0.87, 0.9] },
+  [DIAMOND_SHOVEL]: { id: DIAMOND_SHOVEL, name: 'Diamond Shovel', stack: 1, tool: 'shovel', tier: 4, speed: 8.5, maxDurability: 1561, color: [0.32, 0.9, 0.92] },
 };
 
 export const CREATIVE_CATALOG = [
@@ -190,6 +190,8 @@ export function blockName(id) { return itemName(id); }
 export function maxStack(id) { return isItem(id) ? (ITEMS[id].stack || 64) : 64; }
 export function itemColor(id) { return isBlock(id) ? BLOCKS[id].color : isItem(id) ? ITEMS[id].color : [0.7, 0.7, 0.7]; }
 export function getToolInfo(id) { return isItem(id) && ITEMS[id].tool ? ITEMS[id] : null; }
+export function getToolMaxDurability(id) { return isItem(id) && ITEMS[id].maxDurability ? ITEMS[id].maxDurability : 0; }
+export function isTool(id) { return getToolMaxDurability(id) > 0; }
 
 export function getBreakTime(blockId, heldItemId, mode = 'survival') {
   if (!isBlock(blockId)) return Infinity;
