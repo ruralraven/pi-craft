@@ -71,7 +71,7 @@
       </div>
       <div class="legend">
         <div><b>Move</b> W A S D &nbsp; <b>Jump</b> Space &nbsp; <b>Sprint</b> Shift</div>
-        <div><b>Look</b> Mouse (click to lock) · drag · arrow keys</div>
+        <div><b>Look</b> Move mouse to look around · Click to lock · arrow keys</div>
         <div><b>Mine / Boop</b> Hold Left click · X / Z &nbsp; <b>Place / Use / Eat</b> Right click · E / R</div>
         <div><b>Inventory &amp; Craft</b> I / B / Tab &nbsp; <b>Hotbar</b> 1–9 or scroll</div>
         <div><b>Creative Fly</b> F or double-tap Space · Space up · C / Q down</div>
@@ -99,11 +99,16 @@
         <button id="pause-inv" class="btn" type="button">Inventory &amp; Craft</button>
         <button id="pause-sound" class="btn" type="button">Sound: On</button>
         <button id="pause-music" class="btn" type="button">Piano: Off</button>
+        <button id="invert-y-btn" class="btn" type="button">Invert Y: Off</button>
         <button id="respawn-btn" class="btn" type="button">Respawn at Surface</button>
         <button id="reset-btn" class="btn warn" type="button">New Survival World</button>
         <button id="reset-creative-btn" class="btn warn" type="button">New Creative World</button>
       </div>
-      <p class="hint">Your world and inventory save automatically in this browser.</p>
+      <div class="sens-row">
+        <label for="sens-slider">Mouse Sensitivity: <b id="sens-val">1.0×</b></label>
+        <input id="sens-slider" type="range" min="0.2" max="2.5" step="0.1" value="1.0" />
+      </div>
+      <p class="hint">Move mouse to look around · Click canvas to lock · World saves automatically.</p>
     </div>
   </div>
 

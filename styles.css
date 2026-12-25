@@ -193,3 +193,28 @@ body.touch #touch { display: block; }
   #topbar .mini { padding: 4px 6px; font-size: 11px; }
   #block-label { bottom: 86px; }
 }
+
+/* v3.0 Pixel-stone texture on Title & Pause panels + Mouse Sensitivity slider */
+.panel {
+  background-color: rgba(24, 29, 38, 0.94);
+  background-image:
+    repeating-linear-gradient(0deg, rgba(255,255,255,0.025) 0 4px, rgba(0,0,0,0.04) 4px 8px),
+    repeating-linear-gradient(90deg, rgba(255,255,255,0.02) 0 4px, rgba(0,0,0,0.03) 4px 8px);
+}
+.sens-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0 6px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 13px;
+  text-align: left;
+}
+.sens-row input[type="range"] {
+  width: 100%;
+  accent-color: #6aaa40;
+  cursor: pointer;
+}

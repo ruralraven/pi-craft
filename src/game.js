@@ -1,15 +1,13 @@
-// Pi Craft v2.0 main loop: Survival & Creative, gathering, crafting, furnace, mobs, hand, audio.
+// Pi Craft v3.0 main loop: Survival & Creative, gathering, crafting, furnace, mobs, hand, audio.
 import {
   AIR, WATER, BLOCKS, CREATIVE_CATALOG, ITEM_APPLE,
   isBlock, isSolid, itemName, itemColor, isLog,
-  getBreakTime, canHarvest, harvestHint, getBlockDrops,
-} from './blocks.js';
+  getBreakTime, canHarvest, harvestHint, getBlockDrops, TORCH } from './blocks.js';
 import { World, randomSeed, normalizeSeed, SAVE_KEY } from './world.js';
 import { buildChunkMesh } from './mesher.js';
 import {
   createPlayer, stepPlayer, raycastVoxel, blockIntersectsPlayer,
-  playerIsFinite, boxCollides, computeFallDamage, EYE_HEIGHT, REACH,
-} from './physics.js';
+  playerIsFinite, boxCollides, computeFallDamage, EYE_HEIGHT, REACH, applyMouseLook, cameraForward, contactShadowY } from './physics.js';
 import {
   createInventory, sanitizeInventory, addItem, consumeSlot, swapSlots,
   RECIPES, SMELT_RECIPES, ANY_LOG, canCraft, quickCraft, matchGrid,
@@ -64,6 +62,8 @@ let timeOfDay = 0.27;
 let dayMode = settings.dayMode || 'day';
 let quality = settings.quality && QUALITY[settings.quality] ? settings.quality : 'balanced';
 let showFps = settings.showFps !== false;
+let mouseSens = Number.isFinite(settings.mouseSens) ? Math.max(0.2, Math.min(2.5, settings.mouseSens)) : 1.0;
+let invertY = !!settings.invertY;
 
 const entities = new EntityManager();
 let particles = [];
@@ -71,7 +71,8 @@ let target = null;
 let fps = 60, fpsAccum = 0, fpsFrames = 0;
 let elapsed = 0;
 let saveTimer = 0, lastStepDist = 0, labelTimer = 0;
-let pointerLocked = false, dragging = false, dragMoved = 0, lastPointer = null, mouseDownButton = -1;
+let pointerLocked = false, dragging = false, dragMoved = 0, lastMouseX = null, lastMouseY = null, cursorInCanvas = false, cursorNormX = 0.5, mouseDownButton = -1;
+let torchFxAccum = 0;
 let breakHeld = false, placeHeld = false, actionCooldown = 0;
 let lastSpaceTap = -10;
 
@@ -103,7 +104,7 @@ function loadSettings() {
 }
 function saveSettings() {
   try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ quality, dayMode, showFps, muted: sound.muted, musicOn: sound.musicOn }));
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ quality, dayMode, showFps, mouseSens, invertY, muted: sound.muted, musicOn: sound.musicOn }));
   } catch { /* ignore */ }
 }
 if (settings.muted) sound.setMuted(true);
@@ -294,20 +295,21 @@ function initialLoad() {
 }
 
 // ---------- Look & Helpers ----------
+function isActivelyPlaying() {
+  return started && !paused && !invOpen && !pickerOpen && !dead;
+}
+function resetMouseTrack() {
+  lastMouseX = null;
+  lastMouseY = null;
+}
 function forwardVec() {
-  const cp = Math.cos(player.pitch);
-  return [-Math.sin(player.yaw) * cp, Math.sin(player.pitch), -Math.cos(player.yaw) * cp];
+  return cameraForward(player.yaw, player.pitch);
 }
 function eyePos() { return [player.x, player.y + EYE_HEIGHT, player.z]; }
 function heldItemId() { return inv[slot] ? inv[slot].id : 0; }
 
 function addLook(dx, dy) {
-  const sens = 0.0024;
-  player.yaw += dx * sens;
-  player.pitch -= dy * sens;
-  const lim = Math.PI / 2 - 0.01;
-  if (player.pitch > lim) player.pitch = lim;
-  if (player.pitch < -lim) player.pitch = -lim;
+  applyMouseLook(player, dx, dy, 0.0024 * mouseSens, invertY);
 }
 
 function updateTarget() {
@@ -321,21 +323,71 @@ function triggerSwing() { swingAnim = 1.0; }
 // ---------- Particles ----------
 function spawnCrumbs(x, y, z, id, nx = 0, ny = 1, nz = 0) {
   const c = itemColor(id);
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 14; i++) {
+    const shade = 0.72 + Math.random() * 0.42;
     particles.push({
-      x: x + 0.5 + nx * 0.35 + (Math.random() - 0.5) * 0.5,
-      y: y + 0.5 + ny * 0.35 + (Math.random() - 0.5) * 0.5,
-      z: z + 0.5 + nz * 0.35 + (Math.random() - 0.5) * 0.5,
-      vx: nx * 1.4 + (Math.random() - 0.5) * 3.2,
-      vy: 1.8 + Math.random() * 2.6,
-      vz: nz * 1.4 + (Math.random() - 0.5) * 3.2,
-      r: c[0] * (0.85 + Math.random() * 0.25),
-      g: c[1] * (0.85 + Math.random() * 0.25),
-      b: c[2] * (0.85 + Math.random() * 0.25),
+      x: x + 0.5 + nx * 0.38 + (Math.random() - 0.5) * 0.55,
+      y: y + 0.55 + ny * 0.35 + Math.random() * 0.35,
+      z: z + 0.5 + nz * 0.38 + (Math.random() - 0.5) * 0.55,
+      vx: nx * 1.5 + (Math.random() - 0.5) * 3.4,
+      vy: 2.3 + Math.random() * 2.8,
+      vz: nz * 1.5 + (Math.random() - 0.5) * 3.4,
+      r: Math.min(1, c[0] * shade),
+      g: Math.min(1, c[1] * shade),
+      b: Math.min(1, c[2] * shade),
+      grav: 16,
       life: 0.42 + Math.random() * 0.3,
     });
   }
-  if (particles.length > 180) particles.splice(0, particles.length - 180);
+  if (particles.length > 220) particles.splice(0, particles.length - 220);
+}
+
+function spawnTorchParticles() {
+  if (quality === 'lite') return;
+  const px = Math.floor(player.x), py = Math.floor(player.y), pz = Math.floor(player.z);
+  const r = 14;
+  for (let dz = -r; dz <= r; dz++) {
+    for (let dx = -r; dx <= r; dx++) {
+      const wx = px + dx, wz = pz + dz;
+      const minY = Math.max(1, py - 6), maxY = Math.min(62, py + 8);
+      for (let wy = minY; wy <= maxY; wy++) {
+        if (world.getBlock(wx, wy, wz) === TORCH) {
+          // Warm flickering flame spark
+          if (Math.random() < 0.75) {
+            particles.push({
+              x: wx + 0.5 + (Math.random() - 0.5) * 0.14,
+              y: wy + 0.74 + Math.random() * 0.08,
+              z: wz + 0.5 + (Math.random() - 0.5) * 0.14,
+              vx: (Math.random() - 0.5) * 0.25,
+              vy: 0.45 + Math.random() * 0.45,
+              vz: (Math.random() - 0.5) * 0.25,
+              r: 1.0,
+              g: 0.58 + Math.random() * 0.38,
+              b: 0.14 + Math.random() * 0.18,
+              grav: -0.4,
+              life: 0.24 + Math.random() * 0.22,
+            });
+          }
+          // Tiny rising smoke puff
+          if (Math.random() < 0.45) {
+            const gShade = 0.32 + Math.random() * 0.18;
+            particles.push({
+              x: wx + 0.5 + (Math.random() - 0.5) * 0.18,
+              y: wy + 0.86,
+              z: wz + 0.5 + (Math.random() - 0.5) * 0.18,
+              vx: (Math.random() - 0.5) * 0.22,
+              vy: 0.65 + Math.random() * 0.4,
+              vz: (Math.random() - 0.5) * 0.22,
+              r: gShade, g: gShade, b: gShade + 0.02,
+              grav: -0.3,
+              life: 0.55 + Math.random() * 0.35,
+            });
+          }
+        }
+      }
+    }
+  }
+  if (particles.length > 240) particles.splice(0, particles.length - 240);
 }
 
 function spawnHeartParticles(x, y, z) {
@@ -358,7 +410,7 @@ function updateParticles(dt) {
     const p = particles[i];
     p.life -= dt;
     if (p.life <= 0) { particles.splice(i, 1); continue; }
-    p.vy -= 16 * dt;
+    p.vy -= (p.grav != null ? p.grav : 16) * dt;
     const nx = p.x + p.vx * dt, ny = p.y + p.vy * dt, nz = p.z + p.vz * dt;
     if (isSolid(world.getBlock(Math.floor(nx), Math.floor(ny), Math.floor(nz)))) {
       particles.splice(i, 1);
@@ -543,7 +595,8 @@ function skyState() {
   horizon = mix(horizon, [0.98, 0.55, 0.32], sunsetAmt * 0.85);
   top = mix(top, [0.36, 0.3, 0.55], sunsetAmt * 0.6);
   const starAlpha = Math.max(0, Math.min(1, (0.35 - day) * 2.2));
-  return { daylight, horizon, top, starAlpha, sunAngle };
+  const sunTint = mix([1.0, 1.0, 1.0], [1.14, 0.86, 0.64], sunsetAmt * 0.85);
+  return { daylight, horizon, top, starAlpha, sunAngle, sunTint };
 }
 
 function cycleDayMode() {
@@ -859,10 +912,12 @@ function openPicker() {
 function closePicker() {
   pickerOpen = false;
   $('picker').hidden = true;
+  resetMouseTrack();
 }
 
 function openPause() {
   paused = true;
+  resetMouseTrack();
   $('pause').hidden = false;
   exitLock();
   keys.clear();
@@ -872,6 +927,7 @@ function openPause() {
 function closePause() {
   paused = false;
   $('pause').hidden = true;
+  resetMouseTrack();
 }
 
 function setMode(newMode) {
@@ -919,6 +975,9 @@ function updatePauseButtons() {
   $('pause-fly').textContent = mode === 'creative' ? 'Fly: ' + (player.flying ? 'On' : 'Off') : 'Fly: Creative Only';
   $('pause-sound').textContent = 'Sound: ' + (sound.muted ? 'Off' : 'On');
   $('pause-music').textContent = 'Piano: ' + (sound.musicOn ? 'On' : 'Off');
+  if ($('sens-slider')) $('sens-slider').value = String(mouseSens);
+  if ($('sens-val')) $('sens-val').textContent = mouseSens.toFixed(1) + '×';
+  if ($('invert-y-btn')) $('invert-y-btn').textContent = 'Invert Y: ' + (invertY ? 'On' : 'Off');
   updateModeButtons();
   updateQualityButtons();
   updateDayButtons();
@@ -934,6 +993,7 @@ function toast(msg) {
 
 function startGame() {
   started = true;
+  resetMouseTrack();
   $('title').hidden = true;
   sound.unlock();
   requestLock();
@@ -1038,22 +1098,59 @@ function toggleFly() {
 
 document.addEventListener('pointerlockchange', () => {
   pointerLocked = document.pointerLockElement === canvas;
+  resetMouseTrack();
 });
+window.addEventListener('focus', () => resetMouseTrack());
+window.addEventListener('blur', () => { cursorInCanvas = false; resetMouseTrack(); });
+canvas.addEventListener('mouseenter', (e) => {
+  cursorInCanvas = true;
+  lastMouseX = e.clientX;
+  lastMouseY = e.clientY;
+});
+canvas.addEventListener('mouseleave', () => {
+  cursorInCanvas = false;
+  resetMouseTrack();
+});
+
+// Immediate mouse look: works both WITH Pointer Lock AND WITHOUT Pointer Lock (no drag needed!)
 document.addEventListener('mousemove', (e) => {
-  if (pointerLocked && started && !paused && !invOpen && !pickerOpen && !dead) addLook(e.movementX || 0, e.movementY || 0);
+  if (!isActivelyPlaying()) return;
+  if (pointerLocked) {
+    addLook(e.movementX || 0, e.movementY || 0);
+    return;
+  }
+  if (isTouch()) return;
+  if (e.target !== canvas && !dragging) return;
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width > 0) {
+    cursorInCanvas = e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
+    cursorNormX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  }
+  if (lastMouseX !== null && lastMouseY !== null) {
+    const dx = e.clientX - lastMouseX;
+    const dy = e.clientY - lastMouseY;
+    if (dragging) {
+      dragMoved += Math.abs(dx) + Math.abs(dy);
+      if (dragMoved > 6) { breakHeld = false; mining = null; }
+    }
+    if (dx !== 0 || dy !== 0) addLook(dx, dy);
+  }
+  lastMouseX = e.clientX;
+  lastMouseY = e.clientY;
 });
 
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('contextmenu', (e) => { if (e.target === canvas) e.preventDefault(); });
 
 canvas.addEventListener('mousedown', (e) => {
-  if (!started || paused || invOpen || pickerOpen || dead) return;
+  if (!isActivelyPlaying()) return;
   sound.unlock();
   if (e.button === 0) {
     if (!pointerLocked && !isTouch()) requestLock();
     dragging = true;
     dragMoved = 0;
-    lastPointer = { x: e.clientX, y: e.clientY };
+    lastMouseX = e.clientX;
+    lastMouseY = e.clientY;
     mouseDownButton = 0;
     breakHeld = true;
     if (pointerLocked) tryInstantBreakOrBoop();
@@ -1065,24 +1162,14 @@ canvas.addEventListener('mousedown', (e) => {
     e.preventDefault();
   }
 });
-window.addEventListener('mousemove', (e) => {
-  if (dragging && !pointerLocked && lastPointer && started && !paused && !invOpen && !pickerOpen && !dead) {
-    const dx = e.clientX - lastPointer.x, dy = e.clientY - lastPointer.y;
-    dragMoved += Math.abs(dx) + Math.abs(dy);
-    if (dragMoved > 6) { breakHeld = false; mining = null; }
-    addLook(dx * 1.6, dy * 1.6);
-    lastPointer = { x: e.clientX, y: e.clientY };
-  }
-});
 window.addEventListener('mouseup', (e) => {
   if (e.button === 0) {
-    if (dragging && !pointerLocked && dragMoved < 6 && started && !paused && !invOpen && !pickerOpen && !dead && mouseDownButton === 0) {
+    if (dragging && !pointerLocked && dragMoved < 6 && isActivelyPlaying() && mouseDownButton === 0) {
       tryInstantBreakOrBoop();
     }
     dragging = false;
     breakHeld = false;
     mining = null;
-    lastPointer = null;
   }
   if (e.button === 2) placeHeld = false;
 });
@@ -1192,6 +1279,21 @@ $('inv-close').addEventListener('click', closeInventory);
 $('craft-clear').addEventListener('click', () => { returnCraftGridToInv(); sound.tick(); renderInventoryUI(); });
 $('picker-close').addEventListener('click', closePicker);
 $('dead-respawn').addEventListener('click', respawnPlayer);
+if ($('sens-slider')) {
+  $('sens-slider').addEventListener('input', (e) => {
+    mouseSens = Math.max(0.2, Math.min(2.5, parseFloat(e.target.value) || 1.0));
+    if ($('sens-val')) $('sens-val').textContent = mouseSens.toFixed(1) + '×';
+    saveSettings();
+  });
+}
+if ($('invert-y-btn')) {
+  $('invert-y-btn').addEventListener('click', () => {
+    invertY = !invertY;
+    updatePauseButtons();
+    saveSettings();
+    sound.tick();
+  });
+}
 
 document.querySelectorAll('[data-quality]').forEach((b) => b.addEventListener('click', () => setQuality(b.dataset.quality)));
 document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
@@ -1221,8 +1323,8 @@ function gatherInput(dt) {
   const jump = keys.has('Space') || touch.jump;
   const down = keys.has('KeyC') || keys.has('KeyQ') || (player.flying && keys.has('ShiftLeft')) || touch.down;
   const lookSpeed = 1.9 * dt;
-  if (keys.has('ArrowLeft')) player.yaw -= lookSpeed;
-  if (keys.has('ArrowRight')) player.yaw += lookSpeed;
+  if (keys.has('ArrowLeft')) player.yaw += lookSpeed;
+  if (keys.has('ArrowRight')) player.yaw -= lookSpeed;
   if (keys.has('ArrowUp')) player.pitch = Math.min(Math.PI / 2 - 0.01, player.pitch + lookSpeed);
   if (keys.has('ArrowDown')) player.pitch = Math.max(-Math.PI / 2 + 0.01, player.pitch - lookSpeed);
   return { forward, strafe, sprint, jump, down };
@@ -1245,8 +1347,18 @@ function frame(now) {
     }
   }
 
-  const active = started && !paused && !invOpen && !pickerOpen && !dead;
+  const active = isActivelyPlaying();
   if (active) {
+    // Gentle edge-turn in outer 7% left/right edges when Pointer Lock is not active
+    if (!pointerLocked && cursorInCanvas && !isTouch()) {
+      if (cursorNormX < 0.07) {
+        const edge = (0.07 - cursorNormX) / 0.07;
+        addLook(-edge * 420 * dt, 0);
+      } else if (cursorNormX > 0.93) {
+        const edge = (cursorNormX - 0.93) / 0.07;
+        addLook(edge * 420 * dt, 0);
+      }
+    }
     const input = gatherInput(dt);
     const ev = stepPlayer(world, player, input, dt);
     if (ev.splashed) sound.splash();
@@ -1356,6 +1468,11 @@ function frame(now) {
   }
 
   $('underwater').classList.toggle('on', !!player.headInWater);
+  torchFxAccum += dt;
+  if (torchFxAccum >= 0.14) {
+    torchFxAccum = 0;
+    spawnTorchParticles();
+  }
   updateParticles(dt);
   streamChunks(started ? 6 : 8);
   if (active || !started) updateTarget();
@@ -1375,6 +1492,7 @@ function frame(now) {
     fogNear: radius * 16 * 0.55,
     fogFar: radius * 16 * 0.98,
     daylight: sky.daylight,
+    sunTint: sky.sunTint,
     starAlpha: sky.starAlpha,
     sunAngle: sky.sunAngle,
     time: elapsed,
@@ -1382,8 +1500,8 @@ function frame(now) {
     visibleKeys: meshed,
     target: active ? target : null,
     crackStage: active ? crackStage : -1,
-    mobs: entities.mobs,
-    drops: entities.drops,
+    mobs: entities.mobs.map((m) => (m.shadowY = contactShadowY(world, m.x, m.y, m.z), m)),
+    drops: entities.drops.map((d) => (d.shadowY = contactShadowY(world, d.x, d.y, d.z), d)),
     particles,
     underwater: player.headInWater,
     showHand: started && !dead,
@@ -1418,6 +1536,9 @@ window.__piCraft = {
   get inv() { return inv; },
   get entities() { return entities; },
   get mode() { return mode; },
+  get mouseSens() { return mouseSens; },
+  get invertY() { return invertY; },
+  forward() { return forwardVec(); },
   start: startGame,
   setMode,
   setQuality,

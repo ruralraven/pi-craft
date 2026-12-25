@@ -1,4 +1,4 @@
-// Player physics, AABB voxel collision, fall tracking, and DDA voxel raycast. Pure JS.
+// Player physics, camera look math, AABB voxel collision, contact shadow helper, and DDA raycast.
 import { WATER, WORLD_H, isSolid, isTargetable } from './blocks.js';
 
 export const PLAYER_HALF_W = 0.3;
@@ -24,10 +24,49 @@ export function createPlayer(spawn) {
     headInWater: false,
     walked: 0,
     fallStart: spawn.y,
-    health: 20,  // 10 hearts (20 half-hearts)
-    hunger: 20,  // 10 drumsticks (20 half-drumsticks)
+    health: 20,
+    hunger: 20,
     hurtTimer: 0,
   };
+}
+
+/** Canonical camera forward vector: yaw=0 looks along -Z, pitch>0 looks UP. */
+export function cameraForward(yaw, pitch) {
+  const cp = Math.cos(pitch);
+  return [-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp];
+}
+
+/** Canonical horizontal right vector: normalize(cross(forward, [0, 1, 0])). */
+export function cameraRight(yaw) {
+  return [Math.cos(yaw), 0, -Math.sin(yaw)];
+}
+
+/**
+ * Apply mouse movement (dx, dy in screen pixels: dx>0 right, dy<0 up) to player yaw & pitch.
+ * - Mouse UP (dy < 0)    -> looks UP    (pitch increases, forward.y increases) when invertY=false
+ * - Mouse DOWN (dy > 0)  -> looks DOWN  (pitch decreases, forward.y decreases) when invertY=false
+ * - Mouse RIGHT (dx > 0) -> looks RIGHT (yaw decreases -> turns along +cameraRight)
+ * - Mouse LEFT (dx < 0)  -> looks LEFT  (yaw increases -> turns along -cameraRight)
+ */
+export function applyMouseLook(player, dx, dy, sens = 0.0024, invertY = false) {
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+  const cdx = Math.max(-160, Math.min(160, dx));
+  const cdy = Math.max(-160, Math.min(160, dy));
+  player.yaw -= cdx * sens;
+  player.pitch += (invertY ? cdy : -cdy) * sens;
+  const lim = Math.PI / 2 - 0.01;
+  if (player.pitch > lim) player.pitch = lim;
+  if (player.pitch < -lim) player.pitch = -lim;
+}
+
+/** Find ground surface Y directly below (x, y, z) for soft contact shadows (or null if >3 blocks drop). */
+export function contactShadowY(world, x, y, z) {
+  const bx = Math.floor(x), bz = Math.floor(z);
+  const startY = Math.floor(y);
+  for (let yy = startY; yy >= Math.max(0, startY - 3); yy--) {
+    if (isSolid(world.getBlock(bx, yy, bz))) return yy + 1.015;
+  }
+  return null;
 }
 
 export function playerBox(p) {
@@ -38,7 +77,6 @@ export function playerBox(p) {
   };
 }
 
-/** Does the player AABB overlap any solid block? */
 export function boxCollides(world, p) {
   const b = playerBox(p);
   const eps = 1e-7;
@@ -56,7 +94,6 @@ export function boxCollides(world, p) {
   return false;
 }
 
-/** Would placing a solid block at (bx,by,bz) intersect the player? */
 export function blockIntersectsPlayer(p, bx, by, bz) {
   const b = playerBox(p);
   return bx + 1 > b.minX && bx < b.maxX && by + 1 > b.minY && by < b.maxY && bz + 1 > b.minZ && bz < b.maxZ;
@@ -77,17 +114,10 @@ function moveAxis(world, p, axis, amount) {
     if (amount > 0) p.z = Math.floor(b.maxZ) - PLAYER_HALF_W - 1e-5;
     else p.z = Math.floor(b.minZ) + 1 + PLAYER_HALF_W + 1e-5;
   }
-  if (boxCollides(world, p)) {
-    p[axis] -= amount;
-  }
+  if (boxCollides(world, p)) p[axis] -= amount;
   return true;
 }
 
-/**
- * Step player physics.
- * input: { forward, strafe, jump, down, sprint }
- * Returns events: { landed, stepped, jumped, splashed, fallDistance, fellOut, moved }
- */
 export function stepPlayer(world, p, input, dt) {
   const events = { landed: false, jumped: false, splashed: false, fallDistance: 0, fellOut: false, moved: 0 };
   if (!(dt > 0)) return events;
@@ -184,18 +214,11 @@ export function stepPlayer(world, p, input, dt) {
   return events;
 }
 
-/**
- * Calculate Survival fall damage (in half-hearts) from a fall distance.
- */
 export function computeFallDamage(fallDistance) {
   if (!(fallDistance > 3.5)) return 0;
   return Math.max(1, Math.floor(fallDistance - 3));
 }
 
-/**
- * 3D DDA voxel raycast (Amanatides & Woo).
- * Targets all non-air, non-water blocks (including flowers, tall grass, and torches).
- */
 export function raycastVoxel(world, ox, oy, oz, dx, dy, dz, maxDist = REACH) {
   const len = Math.hypot(dx, dy, dz);
   if (!(len > 0)) return null;
@@ -214,9 +237,7 @@ export function raycastVoxel(world, ox, oy, oz, dx, dy, dz, maxDist = REACH) {
   for (let i = 0; i < 256; i++) {
     if (y >= 0 && y < WORLD_H) {
       const id = world.getBlock(x, y, z);
-      if (isTargetable(id)) {
-        return { x, y, z, nx, ny, nz, id, dist };
-      }
+      if (isTargetable(id)) return { x, y, z, nx, ny, nz, id, dist };
     }
     if (tMaxX < tMaxY && tMaxX < tMaxZ) {
       x += stepX; dist = tMaxX; tMaxX += tDeltaX; nx = -stepX; ny = 0; nz = 0;

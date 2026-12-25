@@ -1,18 +1,18 @@
-// Node logic checks for Pi Craft v2.0.
+// Node logic checks for Pi Craft v3.0.
 import assert from 'node:assert/strict';
 import {
   AIR, GRASS, DIRT, STONE, COBBLE, LOG, BIRCH_LOG, PLANKS, WATER, GLASS, LEAVES, BEDROCK,
   TORCH, GLOWSTONE, IRON_ORE, GOLD_ORE, DIAMOND_ORE, COAL_ORE, SAND,
   TALL_GRASS, POPPY, CRAFTING_TABLE, FURNACE,
   ITEM_STICK, ITEM_COAL, ITEM_IRON_INGOT, ITEM_GOLD_INGOT, ITEM_DIAMOND, ITEM_APPLE,
-  WOOD_PICKAXE, STONE_PICKAXE, IRON_PICKAXE, DIAMOND_PICKAXE, WOOD_AXE, WOOD_SHOVEL,
+  BLOCKS, WOOD_PICKAXE, STONE_PICKAXE, IRON_PICKAXE, DIAMOND_PICKAXE,
+  MOSSY_COBBLE, PUMPKIN, CORNFLOWER, OXEYE_DAISY, RED_MUSHROOM, BROWN_MUSHROOM, WOOD_AXE, WOOD_SHOVEL,
   faceVisible, CHUNK_X, WORLD_H, getBreakTime, canHarvest, harvestHint, getBlockDrops,
 } from '../src/blocks.js';
 import { World, terrainHeight, SAVE_KEY } from '../src/world.js';
 import { buildChunkMesh, countFacesForBlock, FACES } from '../src/mesher.js';
 import {
-  createPlayer, stepPlayer, raycastVoxel, blockIntersectsPlayer, boxCollides, playerIsFinite, computeFallDamage,
-} from '../src/physics.js';
+  createPlayer, stepPlayer, raycastVoxel, blockIntersectsPlayer, boxCollides, playerIsFinite, computeFallDamage, cameraForward, cameraRight, applyMouseLook, contactShadowY } from '../src/physics.js';
 import {
   createInventory, addItem, countItem, RECIPES, SMELT_RECIPES,
   canCraft, quickCraft, matchGrid, canSmelt, smeltItem,
@@ -301,6 +301,74 @@ ok('v1 legacy save migration, v2 round-trip, and malformed fallback', () => {
   for (const bad of ['', 'nope', '{}', '{"v":9,"seed":1,"deltas":[]}', '{"v":2,"seed":1,"deltas":[1,0,1,2]}', null]) {
     assert.equal(World.parseSave(bad), null);
   }
+});
+
+
+ok('applyMouseLook moves camera strictly UP / DOWN / RIGHT / LEFT + spike clamp + invertY', () => {
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+
+  for (const startYaw of [0, 0.7, -1.2, 2.5, Math.PI]) {
+    // UP: dy < 0 -> forward.y strictly increases
+    const pUp = { yaw: startYaw, pitch: 0.0 };
+    const f0 = cameraForward(pUp.yaw, pUp.pitch);
+    applyMouseLook(pUp, 0, -40, 0.0024, false);
+    const fUp = cameraForward(pUp.yaw, pUp.pitch);
+    assert.ok(fUp[1] > f0[1] + 0.05, 'mouse UP must look UP (forward.y increases)');
+
+    // DOWN: dy > 0 -> forward.y strictly decreases
+    const pDn = { yaw: startYaw, pitch: 0.0 };
+    applyMouseLook(pDn, 0, 40, 0.0024, false);
+    const fDn = cameraForward(pDn.yaw, pDn.pitch);
+    assert.ok(fDn[1] < f0[1] - 0.05, 'mouse DOWN must look DOWN (forward.y decreases)');
+
+    // RIGHT: dx > 0 -> dot(newForward - oldForward, oldRight) > 0
+    const pR = { yaw: startYaw, pitch: 0.1 };
+    const oldF = cameraForward(pR.yaw, pR.pitch);
+    const oldR = cameraRight(pR.yaw);
+    applyMouseLook(pR, 50, 0, 0.0024, false);
+    const newFR = cameraForward(pR.yaw, pR.pitch);
+    assert.ok(dot(sub(newFR, oldF), oldR) > 0.05, 'mouse RIGHT must turn along +right');
+
+    // LEFT: dx < 0 -> dot(newForward - oldForward, oldRight) < 0
+    const pL = { yaw: startYaw, pitch: 0.1 };
+    applyMouseLook(pL, -50, 0, 0.0024, false);
+    const newFL = cameraForward(pL.yaw, pL.pitch);
+    assert.ok(dot(sub(newFL, oldF), oldR) < -0.05, 'mouse LEFT must turn along -right');
+  }
+
+  // Spike clamping & invertY
+  const pClamp = { yaw: 0, pitch: 0 };
+  applyMouseLook(pClamp, 9999, -9999, 0.0024, false);
+  assert.ok(Math.abs(pClamp.yaw) <= 160 * 0.0024 + 1e-6, 'dx spikes clamped to +-160');
+  assert.ok(Math.abs(pClamp.pitch) <= 160 * 0.0024 + 1e-6, 'dy spikes clamped to +-160');
+
+  const pInv = { yaw: 0, pitch: 0 };
+  applyMouseLook(pInv, 0, -40, 0.0024, true);
+  assert.ok(pInv.pitch < 0, 'invertY=true flips vertical look');
+});
+
+ok('v3 blocks/flora exist, harvest cleanly, generate in world, and contactShadowY finds ground', () => {
+  for (const id of [MOSSY_COBBLE, PUMPKIN, CORNFLOWER, OXEYE_DAISY, RED_MUSHROOM, BROWN_MUSHROOM]) {
+    assert.ok(BLOCKS[id] && BLOCKS[id].breakable, 'v3 block defined & breakable: ' + id);
+    assert.ok(getBlockDrops(id, id === MOSSY_COBBLE ? WOOD_PICKAXE : 0).length >= 1, 'v3 block drops item: ' + id);
+  }
+  const w = new World(1337);
+  let foundNewFlora = 0;
+  for (let cz = -2; cz <= 2; cz++) {
+    for (let cx = -2; cx <= 2; cx++) {
+      const ch = w.getChunk(cx, cz);
+      for (let i = 0; i < ch.data.length; i++) {
+        const b = ch.data[i];
+        if (b >= MOSSY_COBBLE && b <= BROWN_MUSHROOM) foundNewFlora++;
+      }
+    }
+  }
+  assert.ok(foundNewFlora > 20, 'world generates new v3 flora/boulders/pumpkins (' + foundNewFlora + ')');
+
+  const sp = w.findSpawn();
+  const sy = contactShadowY(w, sp.x, sp.y + 2, sp.z);
+  assert.ok(sy !== null && Math.abs(sy - sp.y) <= 1.5, 'contactShadowY finds ground near spawn: ' + sy + ' vs ' + sp.y);
 });
 
 console.log('All ' + passed + ' voxel tests passed.');

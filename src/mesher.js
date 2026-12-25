@@ -2,7 +2,7 @@
 import { AIR, WATER, BLOCKS, CHUNK_X, CHUNK_Z, WORLD_H, faceVisible, isOpaque } from './blocks.js';
 
 export const ATLAS_TILES = 8;
-export const TILE_PX = 16;
+export const TILE_PX = 32;
 export const ATLAS_PX = ATLAS_TILES * TILE_PX;
 const INSET = 0.5 / ATLAS_PX;
 

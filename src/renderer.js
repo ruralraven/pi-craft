@@ -35,6 +35,7 @@ const FS = [
   'uniform float uFogNear;',
   'uniform float uFogFar;',
   'uniform float uDaylight;',
+  'uniform vec3 uSunTint;',
   'uniform float uAlphaCut;',
   'uniform float uOpacity;',
   'uniform float uTime;',
@@ -48,7 +49,7 @@ const FS = [
   '  vec4 tex = texture2D(uAtlas, uv);',
   '  if (tex.a < uAlphaCut) discard;',
   '  float shimmer = uWater > 0.5 ? (0.94 + 0.08 * sin(vWorld.x * 1.9 + uTime * 2.6 + cos(vWorld.z * 1.7 - uTime * 1.8))) : 1.0;',
-  '  vec3 skyL = vec3(mix(0.20, 1.0, vLight.z) * uDaylight);',
+  '  vec3 skyL = vec3(mix(0.20, 1.0, vLight.z) * uDaylight) * uSunTint;',
   '  vec3 torchL = vec3(1.0, 0.85, 0.58) * vLight.w * 1.15;',
   '  vec3 light = max(skyL, torchL);',
   '  vec3 col = tex.rgb * shimmer * vLight.x * vLight.y * light;',
@@ -315,7 +316,7 @@ export class Renderer {
     const u = (p, n) => gl.getUniformLocation(p, n);
     this.attr = { pos: a(this.prog, 'aPos'), uv: a(this.prog, 'aUv'), light: a(this.prog, 'aLight') };
     this.uni = {};
-    for (const n of ['uProj', 'uView', 'uOffset', 'uAtlas', 'uFogColor', 'uFogNear', 'uFogFar', 'uDaylight', 'uAlphaCut', 'uOpacity', 'uTime', 'uWater']) {
+    for (const n of ['uProj', 'uView', 'uOffset', 'uAtlas', 'uFogColor', 'uFogNear', 'uFogFar', 'uDaylight', 'uSunTint', 'uAlphaCut', 'uOpacity', 'uTime', 'uWater']) {
       this.uni[n] = u(this.prog, n);
     }
     this.boxAttr = { pos: a(this.boxProg, 'aPos'), normal: a(this.boxProg, 'aNormal'), color: a(this.boxProg, 'aColor') };
@@ -373,16 +374,45 @@ export class Renderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.cloudLiteBuf);
     gl.bufferData(gl.ARRAY_BUFFER, this.cloudsLite, gl.STATIC_DRAW);
 
-    // Sun & Moon unit squares (in boxProg)
-    const sunArr = [], moonArr = [];
-    pushBox(sunArr, 0, 0, 0, 22, 22, 1, [1.0, 0.96, 0.72]);
-    pushBox(moonArr, 0, 0, 0, 16, 16, 1, [0.9, 0.93, 1.0]);
+    // Sun (bright core + warm glow halo) & Cratered Square Moon
+    const sunArr = [], sunHaloArr = [], moonArr = [];
+    pushBox(sunArr, 0, 0, 0, 20, 20, 1.2, [1.0, 0.97, 0.78]);
+    pushBox(sunHaloArr, 0, 0, -0.8, 34, 34, 0.8, [1.0, 0.84, 0.44]);
+    pushBox(moonArr, 0, 0, 0, 16, 16, 1.2, [0.92, 0.94, 1.0]);
+    // Moon craters on both faces
+    pushBox(moonArr, -3.5, 3.0, 0, 4.2, 4.2, 1.5, [0.74, 0.78, 0.86]);
+    pushBox(moonArr, 3.8, -2.5, 0, 3.6, 3.2, 1.5, [0.72, 0.76, 0.84]);
+    pushBox(moonArr, 2.2, 4.2, 0, 2.4, 2.4, 1.5, [0.78, 0.81, 0.89]);
+    pushBox(moonArr, -4.2, -3.8, 0, 2.8, 2.4, 1.5, [0.76, 0.80, 0.88]);
     this.sunBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.sunBuf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(sunArr), gl.STATIC_DRAW);
+    this.sunVerts = sunArr.length / 9;
+    this.sunHaloBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.sunHaloBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(sunHaloArr), gl.STATIC_DRAW);
+    this.sunHaloVerts = sunHaloArr.length / 9;
     this.moonBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.moonBuf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(moonArr), gl.STATIC_DRAW);
+    this.moonVerts = moonArr.length / 9;
+
+    // Soft circular contact shadow disc (12-segment fan on XZ plane)
+    const shArr = [];
+    const segs = 12;
+    for (let i = 0; i < segs; i++) {
+      const a0 = (i / segs) * Math.PI * 2;
+      const a1 = ((i + 1) / segs) * Math.PI * 2;
+      shArr.push(
+        0, 0, 0, 0, 1, 0, 0.04, 0.05, 0.07,
+        Math.cos(a0), 0, Math.sin(a0), 0, 1, 0, 0.04, 0.05, 0.07,
+        Math.cos(a1), 0, Math.sin(a1), 0, 1, 0, 0.04, 0.05, 0.07
+      );
+    }
+    this.shadowBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.shadowBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(shArr), gl.STATIC_DRAW);
+    this.shadowVerts = shArr.length / 9;
 
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
@@ -393,12 +423,16 @@ export class Renderer {
     const arr = [];
     let seed = 99;
     const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-    for (let i = 0; i < 280; i++) {
+    for (let i = 0; i < 360; i++) {
       const th = rnd() * Math.PI * 2;
-      const y = rnd() * 0.9 + 0.05;
+      const y = rnd() * 0.92 + 0.04;
       const r = Math.sqrt(Math.max(0, 1 - y * y));
-      const b = 0.55 + rnd() * 0.45;
-      arr.push(Math.cos(th) * r * 280, y * 280, Math.sin(th) * r * 280, b, b, b);
+      const b = 0.5 + rnd() * 0.5;
+      const tint = rnd();
+      const cr = tint < 0.2 ? b * 1.0 : tint < 0.4 ? b * 0.85 : b;
+      const cg = tint < 0.2 ? b * 0.92 : tint < 0.4 ? b * 0.94 : b;
+      const cb = tint < 0.2 ? b * 0.78 : b;
+      arr.push(Math.cos(th) * r * 280, y * 280, Math.sin(th) * r * 280, cr, cg, cb);
     }
     return new Float32Array(arr);
   }
@@ -412,9 +446,14 @@ export class Renderer {
       const cz = (rnd() - 0.5) * 160;
       const w = 10 + Math.floor(rnd() * 14);
       const d = 8 + Math.floor(rnd() * 10);
-      pushBox(arr, cx, 0, cz, w, 2.2, d, [0.98, 0.99, 1.0]);
-      if (rnd() < 0.65) {
-        pushBox(arr, cx + (rnd() - 0.5) * w * 0.6, 0, cz + (rnd() - 0.5) * d * 0.6, w * 0.6, 2.2, d * 0.6, [0.96, 0.98, 1.0]);
+      // Shaded 3D layered voxel cloud: cool darker base + bright puffy upper crown
+      pushBox(arr, cx, -0.7, cz, w, 1.6, d, [0.85, 0.89, 0.96]);
+      pushBox(arr, cx, 0.85, cz, w * 0.82, 1.8, d * 0.78, [0.99, 0.995, 1.0]);
+      if (rnd() < 0.75) {
+        const ox = (rnd() - 0.5) * w * 0.55;
+        const oz = (rnd() - 0.5) * d * 0.55;
+        pushBox(arr, cx + ox, -0.5, cz + oz, w * 0.62, 1.5, d * 0.62, [0.87, 0.90, 0.96]);
+        pushBox(arr, cx + ox * 0.8, 1.45, cz + oz * 0.8, w * 0.48, 1.5, d * 0.48, [1.0, 1.0, 1.0]);
       }
     }
     return new Float32Array(arr);
@@ -569,11 +608,19 @@ export class Renderer {
       const ang = frame.sunAngle; // radians: PI/2 = noon, -PI/2 = midnight
       const dist = 210;
       const sx = Math.cos(ang) * dist, sy = Math.sin(ang) * dist, sz = -45;
-      const sunM = mat4TRS(sx, sy, sz, 0, Math.atan2(sx, sz), 0, 1, 1, 1);
-      if (sy > -30) this.drawBoxBuffer(this.sunBuf, 36, rot, sunM, 1.0, 1.0, false, frame);
+      const sunPitch = Math.atan2(sy, Math.hypot(sx, sz));
+      const sunM = mat4TRS(sx, sy, sz, sunPitch, Math.atan2(sx, sz), 0, 1, 1, 1);
+      if (sy > -30) {
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        this.drawBoxBuffer(this.sunHaloBuf, this.sunHaloVerts, rot, sunM, 1.0, 0.36, false, frame);
+        gl.disable(gl.BLEND);
+        this.drawBoxBuffer(this.sunBuf, this.sunVerts, rot, sunM, 1.0, 1.0, false, frame);
+      }
       const mx = -sx, my = -sy, mz = -sz;
-      const moonM = mat4TRS(mx, my, mz, 0, Math.atan2(mx, mz), 0, 1, 1, 1);
-      if (my > -30) this.drawBoxBuffer(this.moonBuf, 36, rot, moonM, 0.95, 1.0, false, frame);
+      const moonPitch = Math.atan2(my, Math.hypot(mx, mz));
+      const moonM = mat4TRS(mx, my, mz, moonPitch, Math.atan2(mx, mz), 0, 1, 1, 1);
+      if (my > -30) this.drawBoxBuffer(this.moonBuf, this.moonVerts, rot, moonM, 0.96, 1.0, false, frame);
 
       gl.depthMask(true);
     }
@@ -590,6 +637,7 @@ export class Renderer {
     gl.uniform1f(this.uni.uFogNear, frame.underwater ? 2 : frame.fogNear);
     gl.uniform1f(this.uni.uFogFar, frame.underwater ? 22 : frame.fogFar);
     gl.uniform1f(this.uni.uDaylight, frame.daylight);
+    gl.uniform3fv(this.uni.uSunTint, frame.sunTint || [1, 1, 1]);
     gl.uniform1f(this.uni.uTime, frame.time);
     gl.uniform1f(this.uni.uWater, 0);
 
@@ -707,54 +755,101 @@ export class Renderer {
     gl.disable(gl.BLEND);
   }
 
+  drawContactShadow(x, y, z, radius, alpha, frame) {
+    const gl = this.gl;
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    const model = mat4TRS(x, y + 0.025, z, 0, 0, 0, radius, 1, radius);
+    this.drawBoxBuffer(this.shadowBuf, this.shadowVerts, this.view, model, 1.0, alpha, true, frame);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+  }
+
   drawMobs(mobs, frame) {
     const gl = this.gl;
     const light = 0.35 + 0.65 * frame.daylight;
     for (const m of mobs) {
+      const shR = m.type === 'chicken' ? 0.28 : m.type === 'pig' ? 0.44 : 0.56;
+      if (m.shadowY != null) {
+        const hGap = Math.max(0, m.y - m.shadowY);
+        const sAlpha = Math.max(0, 0.34 - hGap * 0.08);
+        if (sAlpha > 0.02) this.drawContactShadow(m.x, m.shadowY, m.z, shR * (1 - Math.min(0.4, hGap * 0.08)), sAlpha, frame);
+      }
       const arr = [];
       const sw = Math.sin(m.walkPhase) * 0.16;
+      const bounce = Math.abs(Math.sin(m.walkPhase)) * 0.035;
+      const hy = Math.sin((frame.time || 0) * 1.4 + (m.seed || 0)) * 0.06;
       if (m.type === 'sheep') {
-        const wool = [0.95, 0.95, 0.93], face = [0.85, 0.72, 0.62], leg = [0.35, 0.3, 0.25];
-        pushBox(arr, 0, 0.78, 0, 0.68, 0.62, 1.05, wool);
-        pushBox(arr, 0, 0.98, 0.62, 0.42, 0.42, 0.44, face);
-        pushBox(arr, 0, 1.12, 0.56, 0.44, 0.18, 0.34, wool);
-        pushBox(arr, -0.1, 1.02, 0.85, 0.08, 0.08, 0.03, [0.1, 0.1, 0.1]);
-        pushBox(arr, 0.1, 1.02, 0.85, 0.08, 0.08, 0.03, [0.1, 0.1, 0.1]);
+        const wool = [0.96, 0.96, 0.93], woolShade = [0.89, 0.89, 0.86], face = [0.85, 0.72, 0.62], leg = [0.35, 0.3, 0.25];
+        // Puffy layered wool body + tail + neck ruff
+        pushBox(arr, 0, 0.78 + bounce, 0, 0.70, 0.64, 1.06, wool);
+        pushBox(arr, 0, 0.82 + bounce, 0, 0.76, 0.48, 0.86, woolShade);
+        pushBox(arr, 0, 0.90 + bounce, -0.56, 0.22, 0.22, 0.18, wool);
+        // Head + wool crown + ears + muzzle + eyes
+        pushBox(arr, hy, 0.98 + bounce, 0.62, 0.42, 0.42, 0.44, face);
+        pushBox(arr, hy, 1.15 + bounce, 0.56, 0.48, 0.20, 0.42, wool);
+        pushBox(arr, hy - 0.25, 1.02 + bounce, 0.56, 0.14, 0.12, 0.16, face);
+        pushBox(arr, hy + 0.25, 1.02 + bounce, 0.56, 0.14, 0.12, 0.16, face);
+        pushBox(arr, hy, 0.90 + bounce, 0.86, 0.24, 0.14, 0.08, [0.76, 0.62, 0.54]);
+        pushBox(arr, hy - 0.11, 1.03 + bounce, 0.85, 0.08, 0.08, 0.03, [0.08, 0.08, 0.08]);
+        pushBox(arr, hy + 0.11, 1.03 + bounce, 0.85, 0.08, 0.08, 0.03, [0.08, 0.08, 0.08]);
+        // Woolly upper legs + dark hooves
         pushBox(arr, -0.22, 0.24, 0.32 + sw, 0.18, 0.48, 0.18, leg);
         pushBox(arr, 0.22, 0.24, 0.32 - sw, 0.18, 0.48, 0.18, leg);
         pushBox(arr, -0.22, 0.24, -0.32 - sw, 0.18, 0.48, 0.18, leg);
         pushBox(arr, 0.22, 0.24, -0.32 + sw, 0.18, 0.48, 0.18, leg);
       } else if (m.type === 'cow') {
-        const hide = [0.36, 0.24, 0.16], spot = [0.92, 0.9, 0.86], horn = [0.78, 0.74, 0.68];
-        pushBox(arr, 0, 0.84, 0, 0.7, 0.68, 1.12, hide);
-        pushBox(arr, 0.14, 0.94, 0.1, 0.46, 0.32, 0.42, spot);
-        pushBox(arr, -0.18, 0.78, -0.25, 0.38, 0.28, 0.36, spot);
-        pushBox(arr, 0, 1.06, 0.68, 0.46, 0.46, 0.42, hide);
-        pushBox(arr, 0, 0.94, 0.9, 0.34, 0.18, 0.1, [0.78, 0.68, 0.64]);
-        pushBox(arr, -0.24, 1.32, 0.62, 0.08, 0.16, 0.08, horn);
-        pushBox(arr, 0.24, 1.32, 0.62, 0.08, 0.16, 0.08, horn);
+        const hide = [0.36, 0.24, 0.16], spot = [0.92, 0.9, 0.86], horn = [0.82, 0.78, 0.70], udder = [0.94, 0.70, 0.74];
+        pushBox(arr, 0, 0.84 + bounce, 0, 0.70, 0.68, 1.14, hide);
+        pushBox(arr, 0.14, 0.94 + bounce, 0.10, 0.46, 0.32, 0.44, spot);
+        pushBox(arr, -0.18, 0.78 + bounce, -0.26, 0.38, 0.28, 0.38, spot);
+        pushBox(arr, 0, 0.48 + bounce, -0.22, 0.30, 0.14, 0.28, udder);
+        pushBox(arr, 0, 0.76 + bounce, -0.60, 0.08, 0.34, 0.08, hide);
+        // Head + ears + horns + snout + nostrils + eyes
+        pushBox(arr, hy, 1.06 + bounce, 0.68, 0.46, 0.46, 0.42, hide);
+        pushBox(arr, hy, 0.94 + bounce, 0.91, 0.36, 0.18, 0.12, [0.80, 0.68, 0.64]);
+        pushBox(arr, hy - 0.08, 0.95 + bounce, 0.98, 0.05, 0.05, 0.03, [0.22, 0.14, 0.12]);
+        pushBox(arr, hy + 0.08, 0.95 + bounce, 0.98, 0.05, 0.05, 0.03, [0.22, 0.14, 0.12]);
+        pushBox(arr, hy - 0.14, 1.12 + bounce, 0.90, 0.07, 0.07, 0.03, [0.08, 0.08, 0.08]);
+        pushBox(arr, hy + 0.14, 1.12 + bounce, 0.90, 0.07, 0.07, 0.03, [0.08, 0.08, 0.08]);
+        pushBox(arr, hy - 0.28, 1.14 + bounce, 0.64, 0.14, 0.10, 0.12, hide);
+        pushBox(arr, hy + 0.28, 1.14 + bounce, 0.64, 0.14, 0.10, 0.12, hide);
+        pushBox(arr, hy - 0.24, 1.33 + bounce, 0.62, 0.08, 0.18, 0.08, horn);
+        pushBox(arr, hy + 0.24, 1.33 + bounce, 0.62, 0.08, 0.18, 0.08, horn);
         pushBox(arr, -0.22, 0.25, 0.36 + sw, 0.18, 0.52, 0.18, hide);
         pushBox(arr, 0.22, 0.25, 0.36 - sw, 0.18, 0.52, 0.18, hide);
         pushBox(arr, -0.22, 0.25, -0.36 - sw, 0.18, 0.52, 0.18, hide);
         pushBox(arr, 0.22, 0.25, -0.36 + sw, 0.18, 0.52, 0.18, hide);
       } else if (m.type === 'pig') {
-        const pink = [0.95, 0.64, 0.68], snout = [0.98, 0.52, 0.58];
-        pushBox(arr, 0, 0.56, 0, 0.62, 0.48, 0.92, pink);
-        pushBox(arr, 0, 0.68, 0.56, 0.44, 0.42, 0.42, pink);
-        pushBox(arr, 0, 0.6, 0.8, 0.24, 0.16, 0.12, snout);
-        pushBox(arr, -0.12, 0.74, 0.78, 0.07, 0.07, 0.03, [0.1, 0.1, 0.1]);
-        pushBox(arr, 0.12, 0.74, 0.78, 0.07, 0.07, 0.03, [0.1, 0.1, 0.1]);
+        const pink = [0.95, 0.64, 0.68], snout = [0.98, 0.52, 0.58], ear = [0.90, 0.55, 0.60];
+        pushBox(arr, 0, 0.56 + bounce, 0, 0.64, 0.50, 0.94, pink);
+        pushBox(arr, 0, 0.64 + bounce, -0.50, 0.12, 0.12, 0.10, ear); // curly tail
+        pushBox(arr, hy, 0.68 + bounce, 0.56, 0.46, 0.42, 0.42, pink);
+        pushBox(arr, hy - 0.25, 0.78 + bounce, 0.52, 0.12, 0.14, 0.12, ear);
+        pushBox(arr, hy + 0.25, 0.78 + bounce, 0.52, 0.12, 0.14, 0.12, ear);
+        pushBox(arr, hy, 0.60 + bounce, 0.80, 0.24, 0.16, 0.12, snout);
+        pushBox(arr, hy - 0.06, 0.61 + bounce, 0.87, 0.05, 0.05, 0.03, [0.42, 0.18, 0.22]);
+        pushBox(arr, hy + 0.06, 0.61 + bounce, 0.87, 0.05, 0.05, 0.03, [0.42, 0.18, 0.22]);
+        pushBox(arr, hy - 0.13, 0.74 + bounce, 0.78, 0.07, 0.07, 0.03, [0.1, 0.1, 0.1]);
+        pushBox(arr, hy + 0.13, 0.74 + bounce, 0.78, 0.07, 0.07, 0.03, [0.1, 0.1, 0.1]);
         pushBox(arr, -0.2, 0.18, 0.28 + sw, 0.16, 0.36, 0.16, pink);
         pushBox(arr, 0.2, 0.18, 0.28 - sw, 0.16, 0.36, 0.16, pink);
         pushBox(arr, -0.2, 0.18, -0.28 - sw, 0.16, 0.36, 0.16, pink);
         pushBox(arr, 0.2, 0.18, -0.28 + sw, 0.16, 0.36, 0.16, pink);
       } else {
-        // Chicken
-        const white = [0.98, 0.98, 0.96], beak = [0.96, 0.78, 0.2], red = [0.86, 0.16, 0.16];
-        pushBox(arr, 0, 0.44, 0, 0.38, 0.36, 0.5, white);
-        pushBox(arr, 0, 0.68, 0.24, 0.26, 0.3, 0.24, white);
-        pushBox(arr, 0, 0.68, 0.4, 0.16, 0.08, 0.12, beak);
-        pushBox(arr, 0, 0.58, 0.36, 0.08, 0.1, 0.06, red);
+        // Chicken with folded wings, red comb, beak, wattle, tail feathers
+        const white = [0.98, 0.98, 0.96], wing = [0.90, 0.90, 0.86], beak = [0.96, 0.78, 0.2], red = [0.88, 0.16, 0.16];
+        pushBox(arr, 0, 0.44 + bounce, 0, 0.38, 0.36, 0.50, white);
+        pushBox(arr, -0.22, 0.45 + bounce, -0.02, 0.08, 0.24, 0.36, wing);
+        pushBox(arr, 0.22, 0.45 + bounce, -0.02, 0.08, 0.24, 0.36, wing);
+        pushBox(arr, 0, 0.56 + bounce, -0.28, 0.16, 0.16, 0.12, wing);
+        pushBox(arr, hy, 0.68 + bounce, 0.24, 0.26, 0.30, 0.24, white);
+        pushBox(arr, hy, 0.86 + bounce, 0.24, 0.08, 0.10, 0.18, red); // comb
+        pushBox(arr, hy, 0.68 + bounce, 0.40, 0.16, 0.08, 0.12, beak);
+        pushBox(arr, hy, 0.58 + bounce, 0.36, 0.08, 0.10, 0.06, red); // wattle
+        pushBox(arr, hy - 0.10, 0.74 + bounce, 0.37, 0.05, 0.05, 0.02, [0.08, 0.08, 0.08]);
+        pushBox(arr, hy + 0.10, 0.74 + bounce, 0.37, 0.05, 0.05, 0.02, [0.08, 0.08, 0.08]);
         pushBox(arr, -0.1, 0.14, sw * 0.6, 0.07, 0.28, 0.07, beak);
         pushBox(arr, 0.1, 0.14, -sw * 0.6, 0.07, 0.28, 0.07, beak);
       }
@@ -769,6 +864,11 @@ export class Renderer {
     const gl = this.gl;
     const light = 0.4 + 0.6 * frame.daylight;
     for (const d of drops) {
+      if (d.shadowY != null) {
+        const hGap = Math.max(0, d.y - d.shadowY);
+        const sAlpha = Math.max(0, 0.28 - hGap * 0.08);
+        if (sAlpha > 0.02) this.drawContactShadow(d.x, d.shadowY, d.z, 0.22, sAlpha, frame);
+      }
       const bob = Math.sin(d.age * 4.2 + d.spin) * 0.07;
       const model = mat4TRS(d.x, d.y + bob, d.z, 0.2, d.spin, 0, 1, 1, 1);
       if (isBlock(d.id) && BLOCKS[d.id].shape === 'cube') {
@@ -781,6 +881,7 @@ export class Renderer {
         gl.uniform1f(this.uni.uAlphaCut, 0.5);
         gl.uniform1f(this.uni.uOpacity, 1);
         gl.uniform1f(this.uni.uDaylight, frame.daylight);
+        gl.uniform3fv(this.uni.uSunTint, frame.sunTint || [1, 1, 1]);
         gl.uniform1f(this.uni.uWater, 0);
         gl.bindBuffer(gl.ARRAY_BUFFER, this.dynBuf);
         gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
@@ -846,34 +947,63 @@ export class Renderer {
     const arr = [];
     const tool = getToolInfo(id);
     let model;
+    const skin = [0.85, 0.67, 0.53];
+    const skinDark = [0.76, 0.58, 0.45];
+    const sleeve = [0.18, 0.58, 0.68];
+    const sleeveTrim = [0.13, 0.46, 0.56];
     if (tool) {
       const col = tool.color;
-      const wood = [0.54, 0.36, 0.18];
-      pushBox(arr, 0, -0.05, 0, 0.06, 0.48, 0.06, wood);
-      if (tool.tool === 'pickaxe') {
-        pushBox(arr, 0, 0.2, 0, 0.38, 0.08, 0.07, col);
-        pushBox(arr, -0.18, 0.15, 0, 0.08, 0.1, 0.07, col);
-        pushBox(arr, 0.18, 0.15, 0, 0.08, 0.1, 0.07, col);
-      } else if (tool.tool === 'axe') {
-        pushBox(arr, 0.1, 0.18, 0, 0.22, 0.22, 0.07, col);
-      } else {
-        pushBox(arr, 0, 0.23, 0, 0.18, 0.2, 0.07, col);
+      const hi = [Math.min(1, col[0] * 1.18), Math.min(1, col[1] * 1.18), Math.min(1, col[2] * 1.18)];
+      const dk = [col[0] * 0.76, col[1] * 0.76, col[2] * 0.76];
+      const wood = [0.56, 0.38, 0.20], woodDk = [0.40, 0.26, 0.13];
+      // Steve hand gripping the tool handle
+      pushBox(arr, 0.04, -0.22, 0.08, 0.16, 0.16, 0.24, skin);
+      pushBox(arr, 0.06, -0.25, 0.24, 0.18, 0.18, 0.16, sleeve);
+      // True 3D voxel-extruded stepped wooden handle
+      for (let i = 0; i < 6; i++) {
+        pushBox(arr, 0, -0.22 + i * 0.085, 0, 0.065, 0.09, 0.065, i % 2 === 0 ? wood : woodDk);
       }
-      model = mat4TRS(0.48 + bobX - sw * 0.18, -0.38 - bobY + sw * 0.1, -0.88 - sw * 0.15, -0.25 - sw * 0.95, -0.55, 0.25 + sw * 0.4, 1, 1, 1);
+      if (tool.tool === 'pickaxe') {
+        // Curved voxel pickaxe head with bright top bevel & dark underside
+        pushBox(arr, 0, 0.26, 0, 0.14, 0.09, 0.085, hi);
+        pushBox(arr, -0.11, 0.24, 0, 0.12, 0.085, 0.08, col);
+        pushBox(arr, 0.11, 0.24, 0, 0.12, 0.085, 0.08, col);
+        pushBox(arr, -0.20, 0.18, 0, 0.095, 0.09, 0.075, col);
+        pushBox(arr, 0.20, 0.18, 0, 0.095, 0.09, 0.075, col);
+        pushBox(arr, -0.26, 0.10, 0, 0.075, 0.09, 0.065, dk);
+        pushBox(arr, 0.26, 0.10, 0, 0.075, 0.09, 0.065, dk);
+      } else if (tool.tool === 'axe') {
+        // Sculpted voxel axe head with sharp bevel edge
+        pushBox(arr, 0.05, 0.24, 0, 0.14, 0.14, 0.085, dk);
+        pushBox(arr, 0.15, 0.22, 0, 0.12, 0.22, 0.075, col);
+        pushBox(arr, 0.22, 0.20, 0, 0.06, 0.24, 0.055, hi);
+        pushBox(arr, -0.05, 0.24, 0, 0.06, 0.10, 0.08, dk);
+      } else {
+        // Rounded voxel shovel blade with bevel
+        pushBox(arr, 0, 0.24, 0, 0.18, 0.12, 0.075, dk);
+        pushBox(arr, 0, 0.34, 0, 0.20, 0.12, 0.065, col);
+        pushBox(arr, 0, 0.42, 0, 0.14, 0.07, 0.055, hi);
+      }
+      model = mat4TRS(0.46 + bobX - sw * 0.18, -0.34 - bobY + sw * 0.1, -0.84 - sw * 0.15, -0.22 - sw * 0.95, -0.52, 0.22 + sw * 0.4, 1, 1, 1);
     } else if (id > 0) {
-      // Torch, flower, apple, stick, coal, ingot, diamond
       const col = itemColor(id);
-      if (id === 16) { // Torch
-        pushBox(arr, 0, -0.05, 0, 0.09, 0.46, 0.09, [0.55, 0.38, 0.2]);
-        pushBox(arr, 0, 0.21, 0, 0.11, 0.12, 0.11, [1.0, 0.85, 0.35]);
+      if (id === 16) { // Animated flickering Torch in hand
+        const fl = 0.88 + 0.24 * Math.sin((frame.time || 0) * 16.0);
+        pushBox(arr, 0.05, -0.22, 0.08, 0.15, 0.15, 0.22, skin);
+        pushBox(arr, 0, -0.04, 0, 0.09, 0.46, 0.09, [0.55, 0.38, 0.2]);
+        pushBox(arr, 0, 0.19, 0, 0.105, 0.07, 0.105, [0.22, 0.18, 0.15]);
+        pushBox(arr, 0, 0.26, 0, 0.12 * fl, 0.13 * fl, 0.12 * fl, [1.0, 0.62, 0.12]);
+        pushBox(arr, 0, 0.30, 0, 0.07 * fl, 0.10 * fl, 0.07 * fl, [1.0, 0.96, 0.55]);
       } else {
         pushBox(arr, 0, 0, 0, 0.24, 0.24, 0.24, col);
       }
       model = mat4TRS(0.48 + bobX - sw * 0.15, -0.4 - bobY + sw * 0.08, -0.88 - sw * 0.12, 0.1 - sw * 0.7, 0.45, -0.1, 1, 1, 1);
     } else {
-      // Classic blocky bare hand + forearm + blue sleeve
-      pushBox(arr, 0, 0, 0, 0.22, 0.22, 0.62, [0.85, 0.67, 0.53]);
-      pushBox(arr, 0, 0, 0.34, 0.24, 0.24, 0.22, [0.18, 0.58, 0.68]);
+      // Shaded Steve-style bare hand + wrist cuff + cyan sleeve
+      pushBox(arr, 0, 0, 0, 0.22, 0.22, 0.58, skin);
+      pushBox(arr, 0, 0.02, -0.26, 0.225, 0.14, 0.09, skinDark);
+      pushBox(arr, 0, 0, 0.28, 0.245, 0.245, 0.07, sleeveTrim);
+      pushBox(arr, 0, 0, 0.39, 0.24, 0.24, 0.20, sleeve);
       model = mat4TRS(0.54 + bobX - sw * 0.16, -0.46 - bobY + sw * 0.1, -0.78 - sw * 0.16, 0.22 - sw * 0.75, -0.32 - sw * 0.35, 0.15, 1, 1, 1);
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, this.dynBuf);

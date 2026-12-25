@@ -4,6 +4,7 @@ import {
   LEAVES, BIRCH_LEAVES, SPRUCE_LEAVES, SAND, WATER,
   COAL_ORE, IRON_ORE, GOLD_ORE, DIAMOND_ORE,
   SNOW_GRASS, BEDROCK, TALL_GRASS, POPPY, DANDELION, SUGAR_CANE,
+  MOSSY_COBBLE, PUMPKIN, CORNFLOWER, OXEYE_DAISY, RED_MUSHROOM, BROWN_MUSHROOM,
   CHUNK_X, CHUNK_Z, WORLD_H, isValidBlockId, isSolid, isOpaque, blockLightLevel, isLog,
 } from './blocks.js';
 
@@ -205,9 +206,26 @@ export class World {
         if (above !== AIR) continue;
         if (ground === GRASS) {
           const r = hash2(wx, wz, seed + 909);
-          if (r < 0.095) data[chunkIndex(lx, h + 1, lz)] = TALL_GRASS;
-          else if (r < 0.109) data[chunkIndex(lx, h + 1, lz)] = POPPY;
-          else if (r < 0.123) data[chunkIndex(lx, h + 1, lz)] = DANDELION;
+          if (r < 0.105) data[chunkIndex(lx, h + 1, lz)] = TALL_GRASS;
+          else if (r < 0.119) data[chunkIndex(lx, h + 1, lz)] = POPPY;
+          else if (r < 0.133) data[chunkIndex(lx, h + 1, lz)] = DANDELION;
+          else if (r < 0.146) data[chunkIndex(lx, h + 1, lz)] = CORNFLOWER;
+          else if (r < 0.159) data[chunkIndex(lx, h + 1, lz)] = OXEYE_DAISY;
+          else if (r < 0.166) data[chunkIndex(lx, h + 1, lz)] = RED_MUSHROOM;
+          else if (r < 0.173) data[chunkIndex(lx, h + 1, lz)] = BROWN_MUSHROOM;
+          else if (r < 0.177) data[chunkIndex(lx, h + 1, lz)] = PUMPKIN;
+          else if (r < 0.180 && lx > 1 && lx < CHUNK_X - 2 && lz > 1 && lz < CHUNK_Z - 2) {
+            if (hash2(wx, wz, seed + 919) < 0.55) {
+              data[chunkIndex(lx, h + 1, lz)] = MOSSY_COBBLE;
+              if (data[chunkIndex(lx + 1, h, lz)] === GRASS && data[chunkIndex(lx + 1, h + 1, lz)] === AIR) data[chunkIndex(lx + 1, h + 1, lz)] = MOSSY_COBBLE;
+              if (h + 2 < WORLD_H && hash2(wx + 1, wz, seed + 920) < 0.5) data[chunkIndex(lx, h + 2, lz)] = MOSSY_COBBLE;
+            } else {
+              const logId = hash2(wx, wz, seed + 921) < 0.5 ? LOG : BIRCH_LOG;
+              data[chunkIndex(lx, h + 1, lz)] = logId;
+              if (data[chunkIndex(lx + 1, h, lz)] === GRASS && data[chunkIndex(lx + 1, h + 1, lz)] === AIR) data[chunkIndex(lx + 1, h + 1, lz)] = logId;
+              if (data[chunkIndex(lx - 1, h, lz)] === GRASS && data[chunkIndex(lx - 1, h + 1, lz)] === AIR) data[chunkIndex(lx - 1, h + 1, lz)] = logId;
+            }
+          }
         } else if (ground === SAND && h === SEA_LEVEL) {
           const r = hash2(wx, wz, seed + 913);
           if (r < 0.065) {

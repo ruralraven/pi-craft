@@ -1,4 +1,4 @@
-// Block, item, and tool registry for Pi Craft v2. Pure data + helpers (Node-testable).
+// Block, item, and tool registry for Pi Craft v3.0. Pure data + helpers (Node-testable).
 
 export const AIR = 0;
 export const GRASS = 1;
@@ -31,6 +31,13 @@ export const TALL_GRASS = 27;
 export const POPPY = 28;
 export const DANDELION = 29;
 export const SUGAR_CANE = 30;
+// v3.0 blocks
+export const MOSSY_COBBLE = 31;
+export const PUMPKIN = 32;
+export const CORNFLOWER = 33;
+export const OXEYE_DAISY = 34;
+export const RED_MUSHROOM = 35;
+export const BROWN_MUSHROOM = 36;
 
 // Non-block items (>= 100)
 export const ITEM_STICK = 100;
@@ -58,7 +65,7 @@ export const CHUNK_X = 16;
 export const CHUNK_Z = 16;
 export const WORLD_H = 64;
 
-// Texture tile indices inside the 8x8 procedural atlas (64 tiles).
+// Texture tile indices inside the 8x8 procedural atlas (64 tiles, 32x32 px each = 256x256).
 export const TILE = {
   GRASS_TOP: 0, GRASS_SIDE: 1, DIRT: 2, STONE: 3, COBBLE: 4, LOG_SIDE: 5, LOG_TOP: 6,
   PLANKS: 7, LEAVES: 8, SAND: 9, WATER: 10, GLASS: 11, BRICK: 12, COAL: 13, GOLD: 14,
@@ -69,11 +76,11 @@ export const TILE = {
   CHEST_FRONT: 33, CHEST_SIDE: 34, CHEST_TOP: 35,
   TALL_GRASS: 36, POPPY: 37, DANDELION: 38, SUGAR_CANE: 39,
   TORCH_TOP: 40,
+  MOSSY_COBBLE: 41, PUMPKIN_SIDE: 42, PUMPKIN_TOP: 43,
+  CORNFLOWER: 44, OXEYE_DAISY: 45, RED_MUSHROOM: 46, BROWN_MUSHROOM: 47,
   CRACK_0: 48, CRACK_1: 49, CRACK_2: 50, CRACK_3: 51, CRACK_4: 52, CRACK_5: 53,
 };
 
-// render: 0 = opaque, 1 = cutout (alpha test), 2 = translucent (water)
-// shape: 'cube' | 'cross' | 'torch'
 function def(id, name, tiles, opts = {}) {
   const top = tiles[0], side = tiles.length > 1 ? tiles[1] : tiles[0], bottom = tiles.length > 2 ? tiles[2] : side;
   return {
@@ -87,10 +94,10 @@ function def(id, name, tiles, opts = {}) {
     breakable: opts.breakable !== false,
     sound: opts.sound || 'stone',
     hardness: opts.hardness !== undefined ? opts.hardness : 1.5,
-    tool: opts.tool || null,       // preferred tool: 'pickaxe' | 'axe' | 'shovel' | null
-    minTier: opts.minTier || 0,    // minimum tier of preferred tool to drop item (0 = hand ok)
+    tool: opts.tool || null,
+    minTier: opts.minTier || 0,
     drop: opts.drop !== undefined ? opts.drop : id,
-    interactive: opts.interactive || null, // 'crafting' | 'furnace' | null
+    interactive: opts.interactive || null,
     color: opts.color || [0.6, 0.6, 0.6],
   };
 }
@@ -127,10 +134,15 @@ BLOCKS[TALL_GRASS] = def(TALL_GRASS, 'Tall Grass', [TILE.TALL_GRASS], { solid: f
 BLOCKS[POPPY] = def(POPPY, 'Red Poppy', [TILE.POPPY], { solid: false, render: 1, shape: 'cross', sound: 'grass', hardness: 0.05, drop: POPPY, color: [0.85, 0.18, 0.16] });
 BLOCKS[DANDELION] = def(DANDELION, 'Dandelion', [TILE.DANDELION], { solid: false, render: 1, shape: 'cross', sound: 'grass', hardness: 0.05, drop: DANDELION, color: [0.95, 0.85, 0.16] });
 BLOCKS[SUGAR_CANE] = def(SUGAR_CANE, 'Sugar Cane', [TILE.SUGAR_CANE], { solid: false, render: 1, shape: 'cross', sound: 'grass', hardness: 0.05, drop: SUGAR_CANE, color: [0.5, 0.78, 0.34] });
+BLOCKS[MOSSY_COBBLE] = def(MOSSY_COBBLE, 'Mossy Cobble', [TILE.MOSSY_COBBLE], { opaque: true, sound: 'stone', hardness: 3.6, tool: 'pickaxe', minTier: 1, color: [0.4, 0.52, 0.36] });
+BLOCKS[PUMPKIN] = def(PUMPKIN, 'Pumpkin', [TILE.PUMPKIN_TOP, TILE.PUMPKIN_SIDE, TILE.PUMPKIN_TOP], { opaque: true, sound: 'wood', hardness: 0.7, tool: 'axe', color: [0.88, 0.48, 0.12] });
+BLOCKS[CORNFLOWER] = def(CORNFLOWER, 'Blue Cornflower', [TILE.CORNFLOWER], { solid: false, render: 1, shape: 'cross', sound: 'grass', hardness: 0.05, drop: CORNFLOWER, color: [0.22, 0.44, 0.92] });
+BLOCKS[OXEYE_DAISY] = def(OXEYE_DAISY, 'Oxeye Daisy', [TILE.OXEYE_DAISY], { solid: false, render: 1, shape: 'cross', sound: 'grass', hardness: 0.05, drop: OXEYE_DAISY, color: [0.95, 0.95, 0.92] });
+BLOCKS[RED_MUSHROOM] = def(RED_MUSHROOM, 'Red Mushroom', [TILE.RED_MUSHROOM], { solid: false, render: 1, shape: 'cross', sound: 'grass', hardness: 0.05, drop: RED_MUSHROOM, color: [0.85, 0.2, 0.18] });
+BLOCKS[BROWN_MUSHROOM] = def(BROWN_MUSHROOM, 'Brown Mushroom', [TILE.BROWN_MUSHROOM], { solid: false, render: 1, shape: 'cross', sound: 'grass', hardness: 0.05, drop: BROWN_MUSHROOM, color: [0.58, 0.42, 0.28] });
 
 export const BLOCK_COUNT = BLOCKS.length;
 
-// Non-block items & tools
 export const ITEMS = {
   [ITEM_STICK]: { id: ITEM_STICK, name: 'Stick', stack: 64, color: [0.58, 0.42, 0.22] },
   [ITEM_COAL]: { id: ITEM_COAL, name: 'Coal', stack: 64, fuel: true, color: [0.16, 0.16, 0.16] },
@@ -153,84 +165,32 @@ export const ITEMS = {
 };
 
 export const CREATIVE_CATALOG = [
-  GRASS, DIRT, STONE, COBBLE, LOG, BIRCH_LOG, SPRUCE_LOG, PLANKS,
-  LEAVES, BIRCH_LEAVES, SPRUCE_LEAVES, SAND, GLASS, BRICK,
+  GRASS, DIRT, STONE, COBBLE, MOSSY_COBBLE, LOG, BIRCH_LOG, SPRUCE_LOG, PLANKS,
+  LEAVES, BIRCH_LEAVES, SPRUCE_LEAVES, SAND, GLASS, BRICK, PUMPKIN,
   CRAFTING_TABLE, FURNACE, CHEST, TORCH, GLOWSTONE,
   COAL_ORE, IRON_ORE, GOLD_ORE, DIAMOND_ORE, SNOW_GRASS,
-  POPPY, DANDELION, SUGAR_CANE, WATER, BEDROCK,
-  ITEM_APPLE, DIAMOND_PICKAXE, DIAMOND_AXE, DIAMOND_SHOVEL,
+  POPPY, DANDELION, CORNFLOWER, OXEYE_DAISY, RED_MUSHROOM, BROWN_MUSHROOM, SUGAR_CANE,
+  WATER, BEDROCK, ITEM_APPLE, DIAMOND_PICKAXE, DIAMOND_AXE, DIAMOND_SHOVEL,
 ];
 
 export const DEFAULT_CREATIVE_HOTBAR = [GRASS, DIRT, STONE, COBBLE, LOG, PLANKS, GLASS, TORCH, GLOWSTONE];
 
-export function isValidBlockId(id) {
-  return Number.isInteger(id) && id >= 0 && id < BLOCK_COUNT;
-}
+export function isValidBlockId(id) { return Number.isInteger(id) && id >= 0 && id < BLOCK_COUNT; }
+export function isBlock(id) { return Number.isInteger(id) && id > 0 && id < BLOCK_COUNT; }
+export function isItem(id) { return Object.prototype.hasOwnProperty.call(ITEMS, id); }
+export function isValidAnyId(id) { return isBlock(id) || isItem(id); }
+export function isOpaque(id) { return id > 0 && id < BLOCK_COUNT && BLOCKS[id].opaque; }
+export function isSolid(id) { return id > 0 && id < BLOCK_COUNT && BLOCKS[id].solid; }
+export function isTargetable(id) { return id > 0 && id < BLOCK_COUNT && id !== WATER; }
+export function blockLightLevel(id) { return id > 0 && id < BLOCK_COUNT ? BLOCKS[id].light : 0; }
+export function isLog(id) { return id === LOG || id === BIRCH_LOG || id === SPRUCE_LOG; }
+export function isLeaves(id) { return id === LEAVES || id === BIRCH_LEAVES || id === SPRUCE_LEAVES; }
+export function itemName(id) { return isBlock(id) ? BLOCKS[id].name : isItem(id) ? ITEMS[id].name : 'Empty'; }
+export function blockName(id) { return itemName(id); }
+export function maxStack(id) { return isItem(id) ? (ITEMS[id].stack || 64) : 64; }
+export function itemColor(id) { return isBlock(id) ? BLOCKS[id].color : isItem(id) ? ITEMS[id].color : [0.7, 0.7, 0.7]; }
+export function getToolInfo(id) { return isItem(id) && ITEMS[id].tool ? ITEMS[id] : null; }
 
-export function isBlock(id) {
-  return Number.isInteger(id) && id > 0 && id < BLOCK_COUNT;
-}
-
-export function isItem(id) {
-  return Object.prototype.hasOwnProperty.call(ITEMS, id);
-}
-
-export function isValidAnyId(id) {
-  return isBlock(id) || isItem(id);
-}
-
-export function isOpaque(id) {
-  return id > 0 && id < BLOCK_COUNT && BLOCKS[id].opaque;
-}
-
-export function isSolid(id) {
-  return id > 0 && id < BLOCK_COUNT && BLOCKS[id].solid;
-}
-
-export function isTargetable(id) {
-  return id > 0 && id < BLOCK_COUNT && id !== WATER;
-}
-
-export function blockLightLevel(id) {
-  return id > 0 && id < BLOCK_COUNT ? BLOCKS[id].light : 0;
-}
-
-export function isLog(id) {
-  return id === LOG || id === BIRCH_LOG || id === SPRUCE_LOG;
-}
-
-export function isLeaves(id) {
-  return id === LEAVES || id === BIRCH_LEAVES || id === SPRUCE_LEAVES;
-}
-
-export function itemName(id) {
-  if (isBlock(id)) return BLOCKS[id].name;
-  if (isItem(id)) return ITEMS[id].name;
-  return 'Empty';
-}
-
-export function blockName(id) {
-  return itemName(id);
-}
-
-export function maxStack(id) {
-  if (isItem(id)) return ITEMS[id].stack || 64;
-  return 64;
-}
-
-export function itemColor(id) {
-  if (isBlock(id)) return BLOCKS[id].color;
-  if (isItem(id)) return ITEMS[id].color;
-  return [0.7, 0.7, 0.7];
-}
-
-export function getToolInfo(id) {
-  return isItem(id) && ITEMS[id].tool ? ITEMS[id] : null;
-}
-
-/**
- * Seconds needed to break a block with heldItemId in given mode.
- */
 export function getBreakTime(blockId, heldItemId, mode = 'survival') {
   if (!isBlock(blockId)) return Infinity;
   const b = BLOCKS[blockId];
@@ -238,15 +198,10 @@ export function getBreakTime(blockId, heldItemId, mode = 'survival') {
   if (mode === 'creative') return 0;
   if (b.hardness <= 0.1) return 0.05;
   const tool = getToolInfo(heldItemId);
-  if (tool && b.tool && tool.tool === b.tool) {
-    return Math.max(0.15, b.hardness / tool.speed);
-  }
+  if (tool && b.tool && tool.tool === b.tool) return Math.max(0.15, b.hardness / tool.speed);
   return b.hardness;
 }
 
-/**
- * Does breaking blockId with heldItemId yield its drop?
- */
 export function canHarvest(blockId, heldItemId) {
   if (!isBlock(blockId)) return false;
   const b = BLOCKS[blockId];
@@ -256,7 +211,6 @@ export function canHarvest(blockId, heldItemId) {
 }
 
 const TIER_NAMES = ['', 'Wooden', 'Stone', 'Iron', 'Diamond'];
-
 export function harvestHint(blockId) {
   if (!isBlock(blockId)) return '';
   const b = BLOCKS[blockId];
@@ -266,23 +220,14 @@ export function harvestHint(blockId) {
   return 'Need a ' + tName + ' ' + toolLabel + ' to mine ' + b.name;
 }
 
-/**
- * Roll the item drop(s) when a block is broken in Survival.
- * Returns array of { id, count }.
- */
 export function getBlockDrops(blockId, heldItemId, rng = Math.random) {
   if (!isBlock(blockId)) return [];
   if (!canHarvest(blockId, heldItemId)) return [];
-  if (isLeaves(blockId)) {
-    return rng() < 0.18 ? [{ id: ITEM_APPLE, count: 1 }] : [];
-  }
+  if (isLeaves(blockId)) return rng() < 0.18 ? [{ id: ITEM_APPLE, count: 1 }] : [];
   const d = BLOCKS[blockId].drop;
   return d ? [{ id: d, count: 1 }] : [];
 }
 
-/**
- * Should the cube face of block "self" touching neighbour "nb" be drawn?
- */
 export function faceVisible(self, nb) {
   if (self === AIR || self >= BLOCK_COUNT) return false;
   const s = BLOCKS[self];
